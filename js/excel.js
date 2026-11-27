@@ -43,26 +43,69 @@
     return s;
   }
 
-  function buildSheetXml(rows) {
+  function buildSheetXml(sheet) {
+    const rows = Array.isArray(sheet) ? sheet : (sheet.rows || []);
+    const merges = Array.isArray(sheet.merges) ? sheet.merges : [];
+    const cols = Array.isArray(sheet.cols) ? sheet.cols : [];
+    const isRich = !Array.isArray(sheet);
+
+    const colsXml = cols.length > 0
+      ? `<cols>${cols.map((w, idx) => `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`
+      : "";
+
     const rowXml = rows.map((row, rIdx) => {
       const rNum = rIdx + 1;
-      const isHeader = rIdx === 0;
-      const cells = row.map((val, cIdx) => {
+      const isHeader = !isRich && rIdx === 0;
+      const cells = row.map((cell, cIdx) => {
         const ref = colLetters(cIdx) + rNum;
-        if (val === null || val === undefined || val === "") {
+        if (cell !== null && typeof cell === "object" && !Array.isArray(cell)) {
+          const styleAttr = cell.s !== undefined ? ` s="${cell.s}"` : "";
+          if (cell.f) {
+            const valPart = (cell.v !== undefined && cell.v !== null && cell.v !== "" && Number.isFinite(Number(cell.v)))
+              ? `<v>${Number(cell.v)}</v>`
+              : "";
+            return `<c r="${ref}"${styleAttr}><f>${xmlEscape(cell.f)}</f>${valPart}</c>`;
+          }
+          const v = cell.v;
+          if (v === null || v === undefined || v === "") {
+            return `<c r="${ref}"${styleAttr}/>`;
+          }
+          if (typeof v === "number" && Number.isFinite(v)) {
+            return `<c r="${ref}"${styleAttr}><v>${v}</v></c>`;
+          }
+          return `<c r="${ref}" t="inlineStr"${styleAttr}><is><t xml:space="preserve">${xmlEscape(v)}</t></is></c>`;
+        }
+
+        if (cell === null || cell === undefined || cell === "") {
           return `<c r="${ref}"${isHeader ? ' s="1"' : ""}/>`;
         }
-        if (typeof val === "number" && Number.isFinite(val)) {
-          return `<c r="${ref}"${isHeader ? ' s="1"' : ""}><v>${val}</v></c>`;
+        if (typeof cell === "number" && Number.isFinite(cell)) {
+          return `<c r="${ref}"${isHeader ? ' s="1"' : ""}><v>${cell}</v></c>`;
         }
-        return `<c r="${ref}" t="inlineStr"${isHeader ? ' s="1"' : ""}><is><t xml:space="preserve">${xmlEscape(val)}</t></is></c>`;
+        return `<c r="${ref}" t="inlineStr"${isHeader ? ' s="1"' : ""}><is><t xml:space="preserve">${xmlEscape(cell)}</t></is></c>`;
       }).join("");
       return `<row r="${rNum}">${cells}</row>`;
     }).join("");
 
+    const mergeXml = merges.length > 0
+      ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${xmlEscape(m)}"/>`).join("")}</mergeCells>`
+      : "";
+
+    const pageSetupXml = isRich && sheet.landscape
+      ? `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>`
+      : "";
+
+    const sheetPrXml = isRich && sheet.landscape
+      ? `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>`
+      : "";
+
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  ${sheetPrXml}
+  ${colsXml}
   <sheetData>${rowXml}</sheetData>
+  ${mergeXml}
+  ${pageSetupXml}
 </worksheet>`;
   }
 
@@ -188,20 +231,63 @@
         name: "xl/styles.xml",
         data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="2">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="165" formatCode="#,##0.0"/>
+  </numFmts>
+  <fonts count="7">
+    <font><sz val="10"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="10"/><color rgb="FF18221D"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="13"/><color rgb="FF18221D"/><name val="Times New Roman"/></font>
+    <font><i/><sz val="10"/><color rgb="FF334155"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="10"/><color rgb="FF14432D"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="10"/><color rgb="FF9A3412"/><name val="Times New Roman"/></font>
   </fonts>
-  <fills count="3">
+  <fills count="10">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF1F513B"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE8F0EB"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFD8EFE2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFDE6D8"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEEF4EF"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFBEB"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE0F2FE"/></patternFill></fill>
   </fills>
-  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FF94A3B8"/></left>
+      <right style="thin"><color rgb="FF94A3B8"/></right>
+      <top style="thin"><color rgb="FF94A3B8"/></top>
+      <bottom style="thin"><color rgb="FF94A3B8"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="2">
+  <cellXfs count="20">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="2" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>`
       }
@@ -210,7 +296,7 @@
     sheets.forEach((s, i) => {
       entries.push({
         name: `xl/worksheets/sheet${i + 1}.xml`,
-        data: buildSheetXml(s.rows)
+        data: buildSheetXml(s)
       });
     });
 
@@ -779,85 +865,650 @@
     return summary;
   }
 
-  function exportDistributionBatchToExcel(batch, model) {
-    const issueLabels = model.issueItems.map((it) => `[CP] ${it.name} (${it.unitOfMeasure})`);
-    const recoverLabels = model.recoverItems.map((it) => `[TH] ${it.name} (${it.unitOfMeasure})`);
+  function cCell(v, s, f) {
+    const obj = { v, s: s !== undefined ? s : 5 };
+    if (f) obj.f = f;
+    return obj;
+  }
 
-    const dsRows = [
-      [
-        "TT", "Họ và tên", "Nhập ngũ", "Cấp bậc",
-        "Cỡ Quân phục", "Cỡ Giày, dép", "Cỡ Mũ",
-        ...issueLabels,
-        ...recoverLabels,
-        "Ký nhận", "Ghi chú"
-      ]
-    ];
+  function exportDistributionBatchToExcel(batch, model, metaInfo) {
+    const info = metaInfo || {};
+    const issueItems = model.issueItems || [];
+    const recoverItems = model.recoverItems || [];
+    const totalItemCols = issueItems.length + recoverItems.length;
+    const totalCols = 9 + totalItemCols;
+    const lastColLetter = colLetters(totalCols - 1);
+
+    const dsRows = [];
+    const merges = [];
+
+    // Administrative Header Rows (1..4)
+    const r1 = new Array(totalCols).fill(cCell("", 0));
+    r1[0] = cCell(info.unitTitle || "ĐƠN VỊ: TRUNG ĐOÀN 101", 15);
+    const midSplit = Math.max(4, Math.floor(totalCols / 2));
+    r1[midSplit] = cCell("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", 15);
+    dsRows.push(r1);
+    merges.push(`A1:${colLetters(Math.min(3, midSplit - 1))}1`);
+    merges.push(`${colLetters(midSplit)}1:${lastColLetter}1`);
+
+    const r2 = new Array(totalCols).fill(cCell("", 0));
+    r2[0] = cCell("BAN HẬU CẦN - KỸ THUẬT / QUÂN NHU", 16);
+    r2[midSplit] = cCell("Độc lập - Tự do - Hạnh phúc", 16);
+    dsRows.push(r2);
+    merges.push(`A2:${colLetters(Math.min(3, midSplit - 1))}2`);
+    merges.push(`${colLetters(midSplit)}2:${lastColLetter}2`);
+
+    const r3 = new Array(totalCols).fill(cCell("", 0));
+    r3[0] = cCell((batch.name || "DANH SÁCH CẤP PHÁT, THU HỒI QUÂN TRANG").toUpperCase(), 3);
+    dsRows.push(r3);
+    merges.push(`A3:${lastColLetter}3`);
+
+    const r4 = new Array(totalCols).fill(cCell("", 0));
+    r4[0] = cCell(`Mã đợt: ${batch.code} · Năm: ${batch.year} · Ngày lập: ${batch.batchDate} · Quân số: ${model.people.length}`, 4);
+    dsRows.push(r4);
+    merges.push(`A4:${lastColLetter}4`);
+
+    // Table Header Rows (5, 6, 7) - 2/3-tier merged headers
+    const h5 = new Array(totalCols).fill(cCell("", 2));
+    const h6 = new Array(totalCols).fill(cCell("", 2));
+    const h7 = new Array(totalCols).fill(cCell("", 2));
+
+    ["TT", "HỌ VÀ TÊN", "Nhập ngũ", "Cấp bậc"].forEach((lbl, idx) => {
+      h5[idx] = cCell(lbl, 2);
+      merges.push(`${colLetters(idx)}5:${colLetters(idx)}7`);
+    });
+    h5[4] = cCell("CỠ SỐ", 2);
+    merges.push("E5:G6");
+    h7[4] = cCell("Quân phục", 2);
+    h7[5] = cCell("Giày, dép", 2);
+    h7[6] = cCell("Mũ", 2);
+
+    const itemStartCol = 7;
+    if (totalItemCols > 0) {
+      h5[itemStartCol] = cCell("MẶT HÀNG CẤP PHÁT, THU HỒI", 2);
+      merges.push(`${colLetters(itemStartCol)}5:${colLetters(itemStartCol + totalItemCols - 1)}5`);
+      if (issueItems.length > 0) {
+        h6[itemStartCol] = cCell("CẤP PHÁT", 13);
+        merges.push(`${colLetters(itemStartCol)}6:${colLetters(itemStartCol + issueItems.length - 1)}6`);
+        issueItems.forEach((it, idx) => {
+          h7[itemStartCol + idx] = cCell(`${it.name}\n(${it.unitOfMeasure})`, 13);
+        });
+      }
+      if (recoverItems.length > 0) {
+        const recStart = itemStartCol + issueItems.length;
+        h6[recStart] = cCell("THU HỒI", 14);
+        merges.push(`${colLetters(recStart)}6:${colLetters(recStart + recoverItems.length - 1)}6`);
+        recoverItems.forEach((it, idx) => {
+          h7[recStart + idx] = cCell(`${it.name}\n(${it.unitOfMeasure})`, 14);
+        });
+      }
+    }
+
+    const signCol = itemStartCol + totalItemCols;
+    const noteCol = signCol + 1;
+    h5[signCol] = cCell("Ký nhận", 2);
+    h5[noteCol] = cCell("Ghi chú", 2);
+    merges.push(`${colLetters(signCol)}5:${colLetters(signCol)}7`);
+    merges.push(`${colLetters(noteCol)}5:${colLetters(noteCol)}7`);
+
+    dsRows.push(h5, h6, h7);
+
+    // Data rows + exact SUM formulas for Cộng / Mang sang / Tổng cộng
+    let pagePersonRows = [];
+    const subtotalRows = [];
+    let lastCarryRow = null;
+    let lastBroughtRow = null;
 
     model.renderRows.forEach((row) => {
+      const rNum = dsRows.length + 1;
       if (row.kind === "unit-header") {
         const u = row.unit;
-        dsRows.push([
-          "",
-          `ĐƠN VỊ: ${u ? u.name : "Khác"} (${u ? u.code : ""}) - ${row.count} quân nhân`
-        ]);
-      } else if (row.kind === "page-subtotal" || row.kind === "carry-forward" || row.kind === "brought-forward" || row.kind === "grand-total") {
-        dsRows.push([
-          "",
-          row.label,
-          "", "", "", "", "",
-          ...model.issueItems.map((it) => row.issue[it.id] || 0),
-          ...model.recoverItems.map((it) => row.recover[it.id] || 0),
-          "", ""
-        ]);
+        const arr = new Array(totalCols).fill(cCell("", 9));
+        arr[0] = cCell(`ĐƠN VỊ: ${u ? u.name : "Khác"} (${u ? u.code : ""}) - ${row.count} quân nhân`, 9);
+        dsRows.push(arr);
+        merges.push(`A${rNum}:${lastColLetter}${rNum}`);
+      } else if (row.kind === "page-subtotal") {
+        const arr = new Array(totalCols).fill(cCell("", 10));
+        arr[0] = cCell(row.label, 10);
+        merges.push(`A${rNum}:G${rNum}`);
+        const firstP = pagePersonRows.length > 0 ? pagePersonRows[0] : rNum;
+        const lastP = pagePersonRows.length > 0 ? pagePersonRows[pagePersonRows.length - 1] : rNum;
+        issueItems.forEach((it, idx) => {
+          const cL = colLetters(itemStartCol + idx);
+          const f = pagePersonRows.length > 0 ? `SUM(${cL}${firstP}:${cL}${lastP})` : undefined;
+          arr[itemStartCol + idx] = cCell(row.issue[it.id] || 0, 10, f);
+        });
+        recoverItems.forEach((it, idx) => {
+          const cL = colLetters(itemStartCol + issueItems.length + idx);
+          const f = pagePersonRows.length > 0 ? `SUM(${cL}${firstP}:${cL}${lastP})` : undefined;
+          arr[itemStartCol + issueItems.length + idx] = cCell(row.recover[it.id] || 0, 10, f);
+        });
+        subtotalRows.push(rNum);
+        pagePersonRows = [];
+        dsRows.push(arr);
+      } else if (row.kind === "carry-forward") {
+        const arr = new Array(totalCols).fill(cCell("", 10));
+        arr[0] = cCell(row.label, 10);
+        merges.push(`A${rNum}:G${rNum}`);
+        const curSub = subtotalRows[subtotalRows.length - 1];
+        const prevB = lastBroughtRow;
+        for (let k = 0; k < totalItemCols; k++) {
+          const cL = colLetters(itemStartCol + k);
+          const cached = k < issueItems.length
+            ? (row.issue[issueItems[k].id] || 0)
+            : (row.recover[recoverItems[k - issueItems.length].id] || 0);
+          const f = curSub ? (prevB ? `${cL}${prevB}+${cL}${curSub}` : `${cL}${curSub}`) : undefined;
+          arr[itemStartCol + k] = cCell(cached, 10, f);
+        }
+        lastCarryRow = rNum;
+        dsRows.push(arr);
+      } else if (row.kind === "brought-forward") {
+        const arr = new Array(totalCols).fill(cCell("", 10));
+        arr[0] = cCell(row.label, 10);
+        merges.push(`A${rNum}:G${rNum}`);
+        for (let k = 0; k < totalItemCols; k++) {
+          const cL = colLetters(itemStartCol + k);
+          const cached = k < issueItems.length
+            ? (row.issue[issueItems[k].id] || 0)
+            : (row.recover[recoverItems[k - issueItems.length].id] || 0);
+          const f = lastCarryRow ? `${cL}${lastCarryRow}` : undefined;
+          arr[itemStartCol + k] = cCell(cached, 10, f);
+        }
+        lastBroughtRow = rNum;
+        dsRows.push(arr);
+      } else if (row.kind === "grand-total") {
+        const arr = new Array(totalCols).fill(cCell("", 11));
+        arr[0] = cCell(row.label, 11);
+        merges.push(`A${rNum}:G${rNum}`);
+        for (let k = 0; k < totalItemCols; k++) {
+          const cL = colLetters(itemStartCol + k);
+          const cached = k < issueItems.length
+            ? (row.issue[issueItems[k].id] || 0)
+            : (row.recover[recoverItems[k - issueItems.length].id] || 0);
+          let f;
+          if (subtotalRows.length > 0) {
+            f = `SUM(${subtotalRows.map((sr) => `${cL}${sr}`).join(",")})`;
+          } else if (pagePersonRows.length > 0) {
+            f = `SUM(${cL}${pagePersonRows[0]}:${cL}${pagePersonRows[pagePersonRows.length - 1]})`;
+          }
+          arr[itemStartCol + k] = cCell(cached, 11, f);
+        }
+        dsRows.push(arr);
       } else {
         const p = row.person;
-        dsRows.push([
-          row.tt,
-          p.fullName,
-          Number(p.enlistYear) || "",
-          p.rank,
-          p.uniformSize || "",
-          p.shoeSize || "",
-          p.hatSize || "",
-          ...model.issueItems.map((it) => Number(row.issue[it.id]) || 0),
-          ...model.recoverItems.map((it) => Number(row.recover[it.id]) || 0),
-          "",
-          row.note || ""
-        ]);
+        const arr = [
+          cCell(row.tt, 6),
+          cCell(p.fullName, 5),
+          cCell(Number(p.enlistYear) || "", 6),
+          cCell(p.rank, 6),
+          cCell(p.uniformSize || "", 6),
+          cCell(p.shoeSize || "", 6),
+          cCell(p.hatSize || "", 6),
+          ...issueItems.map((it) => cCell(Number(row.issue[it.id]) || 0, 7)),
+          ...recoverItems.map((it) => cCell(Number(row.recover[it.id]) || 0, 7)),
+          cCell("", 6),
+          cCell(row.note || "", 5)
+        ];
+        pagePersonRows.push(rNum);
+        dsRows.push(arr);
       }
     });
 
+    // Append BẢNG TỔNG HỢP CỠ SỐ immediately below main table + Signature Block
     const UNIFORM_COLS = ["3a", "3b", "3c", "4a", "4b", "4c", "5a", "5b", "5c", "3", "4", "5", "6", "7", "Đo may"];
     const SHOE_COLS = global.QTConstants.SHOE_SIZES;
     const HAT_COLS = global.QTConstants.HAT_SIZES;
     const allSizeCols = [...UNIFORM_COLS, ...SHOE_COLS, ...HAT_COLS];
+    const szTotalCols = 3 + allSizeCols.length + 1;
 
+    dsRows.push([]);
+    const szTitleRow = dsRows.length + 1;
+    dsRows.push([cCell("BẢNG TỔNG HỢP CỠ SỐ QUÂN TRANG THỰC CẤP", 3)]);
+    merges.push(`A${szTitleRow}:${colLetters(Math.min(szTotalCols - 1, 14))}${szTitleRow}`);
+
+    const szH1Row = dsRows.length + 1;
+    const szH1 = new Array(szTotalCols).fill(cCell("", 2));
+    const szH2 = new Array(szTotalCols).fill(cCell("", 2));
+    szH1[0] = cCell("Nhóm", 2);
+    szH1[1] = cCell("Tên quân trang", 2);
+    szH1[2] = cCell("ĐVT", 2);
+    merges.push(`A${szH1Row}:A${szH1Row + 1}`);
+    merges.push(`B${szH1Row}:B${szH1Row + 1}`);
+    merges.push(`C${szH1Row}:C${szH1Row + 1}`);
+
+    szH1[3] = cCell("Cỡ Quân phục", 2);
+    merges.push(`${colLetters(3)}${szH1Row}:${colLetters(3 + UNIFORM_COLS.length - 1)}${szH1Row}`);
+    const shoeStartIdx = 3 + UNIFORM_COLS.length;
+    szH1[shoeStartIdx] = cCell("Cỡ Giày, dép", 2);
+    merges.push(`${colLetters(shoeStartIdx)}${szH1Row}:${colLetters(shoeStartIdx + SHOE_COLS.length - 1)}${szH1Row}`);
+    const hatStartIdx = shoeStartIdx + SHOE_COLS.length;
+    szH1[hatStartIdx] = cCell("Cỡ Mũ", 2);
+    merges.push(`${colLetters(hatStartIdx)}${szH1Row}:${colLetters(hatStartIdx + HAT_COLS.length - 1)}${szH1Row}`);
+    const szSumColIdx = szTotalCols - 1;
+    szH1[szSumColIdx] = cCell("Cộng", 2);
+    merges.push(`${colLetters(szSumColIdx)}${szH1Row}:${colLetters(szSumColIdx)}${szH1Row + 1}`);
+
+    allSizeCols.forEach((sz, i) => {
+      szH2[3 + i] = cCell(sz, 2);
+    });
+    dsRows.push(szH1, szH2);
+
+    const szDataRows = [];
+    model.sizeGroups.forEach((grp) => {
+      if (grp.rows.length === 0) return;
+      const grpStartRow = dsRows.length + 1;
+      grp.rows.forEach((r) => {
+        const rNum = dsRows.length + 1;
+        const sumFormula = `SUM(${colLetters(3)}${rNum}:${colLetters(szSumColIdx - 1)}${rNum})`;
+        dsRows.push([
+          cCell(grp.label, 17),
+          cCell(r.item.name, 5),
+          cCell(r.item.unitOfMeasure, 6),
+          ...allSizeCols.map((sz) => cCell(r.counts[sz] || 0, 7)),
+          cCell(r.total, 11, sumFormula)
+        ]);
+        szDataRows.push(rNum);
+      });
+      if (grp.rows.length > 1) {
+        merges.push(`A${grpStartRow}:A${dsRows.length}`);
+      }
+    });
+
+    if (szDataRows.length > 0) {
+      const szTotRow = dsRows.length + 1;
+      const firstSzR = szDataRows[0];
+      const lastSzR = szDataRows[szDataRows.length - 1];
+      const totArr = [cCell("TỔNG CỘNG CỠ SỐ", 11), cCell("", 11), cCell("", 11)];
+      merges.push(`A${szTotRow}:C${szTotRow}`);
+      for (let c = 3; c <= szSumColIdx; c++) {
+        const cL = colLetters(c);
+        totArr.push(cCell(0, 11, `SUM(${cL}${firstSzR}:${cL}${lastSzR})`));
+      }
+      dsRows.push(totArr);
+    }
+
+    if ((model.noSizeSummary || []).length > 0) {
+      dsRows.push([cCell("Mặt hàng dùng chung (không phân cỡ số):", 18)]);
+      model.noSizeSummary.forEach((x) => {
+        dsRows.push([cCell("", 6), cCell(x.item.name, 5), cCell(x.item.unitOfMeasure, 6), cCell(x.total, 7)]);
+      });
+    }
+
+    // Signature block at bottom of Sheet 1
+    dsRows.push([]);
+    const sigDateRow = dsRows.length + 1;
+    const dParts = String(batch.batchDate || new Date().toISOString().slice(0, 10)).split("-");
+    const dateTxt = dParts.length === 3 ? `Ngày ${dParts[2]} tháng ${dParts[1]} năm ${dParts[0]}` : "Ngày ... tháng ... năm ...";
+    const sigRowArr = new Array(totalCols).fill(cCell("", 0));
+    sigRowArr[Math.max(5, totalCols - 4)] = cCell(dateTxt, 16);
+    dsRows.push(sigRowArr);
+    merges.push(`${colLetters(Math.max(5, totalCols - 4))}${sigDateRow}:${lastColLetter}${sigDateRow}`);
+
+    const sigTitles = new Array(totalCols).fill(cCell("", 0));
+    const sigNotes = new Array(totalCols).fill(cCell("", 0));
+    const c1 = 1;
+    const c2 = Math.max(4, Math.floor(totalCols / 2));
+    const c3 = Math.max(7, totalCols - 3);
+    sigTitles[c1] = cCell("TRỢ LÝ QUÂN NHU", 15);
+    sigTitles[c2] = cCell("CHỦ NHIỆM HẬU CẦN", 15);
+    sigTitles[c3] = cCell("CHỈ HUY ĐƠN VỊ", 15);
+    sigNotes[c1] = cCell("(Ký, ghi rõ họ tên)", 16);
+    sigNotes[c2] = cCell("(Ký, ghi rõ họ tên)", 16);
+    sigNotes[c3] = cCell("(Ký tên, đóng dấu)", 16);
+    dsRows.push(sigTitles, sigNotes);
+
+    // Sheet 2: Standalone Size Summary
     const szRows = [
-      ["Nhóm", "Tên quân trang", "ĐVT", ...allSizeCols, "Cộng"]
+      [cCell("Nhóm", 1), cCell("Tên quân trang", 1), cCell("ĐVT", 1), ...allSizeCols.map((s) => cCell(s, 1)), cCell("Cộng", 1)]
     ];
     model.sizeGroups.forEach((grp) => {
       grp.rows.forEach((r) => {
+        const rn = szRows.length + 1;
         szRows.push([
-          grp.label,
-          r.item.name,
-          r.item.unitOfMeasure,
-          ...allSizeCols.map((sz) => r.counts[sz] || 0),
-          r.total
+          cCell(grp.label, 17),
+          cCell(r.item.name, 5),
+          cCell(r.item.unitOfMeasure, 6),
+          ...allSizeCols.map((sz) => cCell(r.counts[sz] || 0, 7)),
+          cCell(r.total, 11, `SUM(${colLetters(3)}${rn}:${colLetters(3 + allSizeCols.length - 1)}${rn})`)
         ]);
       });
     });
 
+    const dsColWidths = [5, 22, 9, 9, 8, 8, 7, ...issueItems.map(() => 11), ...recoverItems.map(() => 11), 12, 18];
+
     return createWorkbookBlob([
-      { name: "DanhSachCapPhat", rows: dsRows },
-      { name: "TongHopCoSo", rows: szRows }
+      { name: "DanhSachCapPhat", rows: dsRows, merges, cols: dsColWidths, landscape: true },
+      { name: "TongHopCoSo", rows: szRows, cols: [10, 24, 8, ...allSizeCols.map(() => 5), 9], landscape: true }
+    ]);
+  }
+
+  function exportBudgetToExcel(app1, app3, metaInfo) {
+    const info = metaInfo || {};
+    const yr = app1.year || info.year || 2026;
+
+    // Sheet 1: Phụ lục I - Yếu tố Quân số, Bếp ăn (với công thức Excel thật)
+    const p1Rows = [];
+    const p1Merges = [];
+    p1Rows.push([cCell(info.unitTitle || "ĐƠN VỊ: TRUNG ĐOÀN 101", 15), cCell("", 0), cCell("", 0), cCell("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM", 15)]);
+    p1Merges.push("A1:B1", "D1:F1");
+    p1Rows.push([cCell(`PHỤ LỤC I: YẾU TỐ QUÂN SỐ, BẾP ĂN NĂM ${yr} (${info.unitName || "Toàn đơn vị"})`, 3)]);
+    p1Merges.push("A2:F2");
+    p1Rows.push([]);
+    p1Rows.push([
+      cCell("TT", 1),
+      cCell("Chỉ tiêu quân số", 1),
+      cCell("Tự động (CSDL)", 1),
+      cCell("Điều chỉnh (+/-)", 1),
+      cCell("Tổng dự toán", 1),
+      cCell("Ghi chú", 1)
+    ]);
+
+    const pushP1Section = (title) => {
+      const rn = p1Rows.length + 1;
+      p1Rows.push([cCell(title, 9), cCell("", 9), cCell("", 9), cCell("", 9), cCell("", 9), cCell("", 9)]);
+      p1Merges.push(`A${rn}:F${rn}`);
+    };
+
+    pushP1Section(`I. QUÂN SỐ CÓ 1-1-${yr}`);
+    const s1LeafRows = [];
+    app1.section1.rows.forEach((r) => {
+      const rn = p1Rows.length + 1;
+      if (r.level === 0 || r.isGroupHeader) {
+        p1Rows.push([cCell(r.tt, 17), cCell(r.label, 18), cCell(r.autoCount, 10), cCell(r.adj, 10), cCell(r.finalCount, 10, `C${rn}+D${rn}`), cCell(r.note || "", 5)]);
+      } else {
+        p1Rows.push([cCell(r.tt, 6), cCell(r.label, 5), cCell(r.autoCount, 7), cCell(r.adj, 7), cCell(r.finalCount, 7, `C${rn}+D${rn}`), cCell(r.note || "", 5)]);
+        s1LeafRows.push(rn);
+      }
+    });
+    const rTotal1 = p1Rows.length + 1;
+    const sumRefs1 = s1LeafRows.length > 0 ? s1LeafRows.map((x) => `C${x}`).join(",") : "0";
+    const sumAdj1 = s1LeafRows.length > 0 ? s1LeafRows.map((x) => `D${x}`).join(",") : "0";
+    p1Rows.push([
+      cCell("", 11),
+      cCell(`TỔNG QUÂN SỐ CÓ 1-1-${yr} (I)`, 11),
+      cCell(app1.section1.totalAuto, 11, s1LeafRows.length > 0 ? `SUM(${sumRefs1})` : undefined),
+      cCell(app1.section1.totalAdj, 11, s1LeafRows.length > 0 ? `SUM(${sumAdj1})` : undefined),
+      cCell(app1.section1.totalFinal, 11, `C${rTotal1}+D${rTotal1}`),
+      cCell("", 11)
+    ]);
+    p1Merges.push(`A${rTotal1}:B${rTotal1}`);
+
+    pushP1Section("TRONG ĐÓ: PH/CCĐ LẦN ĐẦU & VÙNG RÉT");
+    app1.detailRows.forEach((r) => {
+      const rn = p1Rows.length + 1;
+      p1Rows.push([cCell(r.tt, 6), cCell(r.label, 5), cCell(r.autoCount, 7), cCell(r.adj, 7), cCell(r.finalCount, 7, `C${rn}+D${rn}`), cCell(r.note || "", 5)]);
+    });
+
+    pushP1Section(`II. QUÂN SỐ TĂNG TRONG NĂM ${yr}`);
+    const incStart = p1Rows.length + 1;
+    app1.increase.rows.forEach((r) => {
+      const rn = p1Rows.length + 1;
+      p1Rows.push([cCell(r.tt, 6), cCell(r.label, 5), cCell(r.autoCount, 7), cCell(r.adj, 7), cCell(r.finalCount, 7, `C${rn}+D${rn}`), cCell(r.note || "", 5)]);
+    });
+    const incEnd = p1Rows.length;
+    const rTotal2 = p1Rows.length + 1;
+    p1Rows.push([
+      cCell("", 10),
+      cCell("CỘNG QUÂN SỐ TĂNG (II)", 10),
+      cCell(app1.increase.totalAuto, 10, `SUM(C${incStart}:C${incEnd})`),
+      cCell(app1.increase.totalAdj, 10, `SUM(D${incStart}:D${incEnd})`),
+      cCell(app1.increase.totalFinal, 10, `C${rTotal2}+D${rTotal2}`),
+      cCell("", 10)
+    ]);
+    p1Merges.push(`A${rTotal2}:B${rTotal2}`);
+
+    pushP1Section(`III. QUÂN SỐ GIẢM TRONG NĂM ${yr}`);
+    const decStart = p1Rows.length + 1;
+    app1.decrease.rows.forEach((r) => {
+      const rn = p1Rows.length + 1;
+      p1Rows.push([cCell(r.tt, 6), cCell(r.label, 5), cCell(r.autoCount, 7), cCell(r.adj, 7), cCell(r.finalCount, 7, `C${rn}+D${rn}`), cCell(r.note || "", 5)]);
+    });
+    const decEnd = p1Rows.length;
+    const rTotal3 = p1Rows.length + 1;
+    p1Rows.push([
+      cCell("", 10),
+      cCell("CỘNG QUÂN SỐ GIẢM (III)", 10),
+      cCell(app1.decrease.totalAuto, 10, `SUM(C${decStart}:C${decEnd})`),
+      cCell(app1.decrease.totalAdj, 10, `SUM(D${decStart}:D${decEnd})`),
+      cCell(app1.decrease.totalFinal, 10, `C${rTotal3}+D${rTotal3}`),
+      cCell("", 10)
+    ]);
+    p1Merges.push(`A${rTotal3}:B${rTotal3}`);
+
+    const rEndStr = p1Rows.length + 1;
+    p1Rows.push([
+      cCell("", 11),
+      cCell("QUÂN SỐ CUỐI KỲ DỰ TOÁN (I + II - III)", 11),
+      cCell(app1.endStrength.auto, 11, `C${rTotal1}+C${rTotal2}-C${rTotal3}`),
+      cCell(app1.endStrength.final - app1.endStrength.auto, 11, `D${rTotal1}+D${rTotal2}-D${rTotal3}`),
+      cCell(app1.endStrength.final, 11, `E${rTotal1}+E${rTotal2}-E${rTotal3}`),
+      cCell("", 11)
+    ]);
+    p1Merges.push(`A${rEndStr}:B${rEndStr}`);
+
+    p1Rows.push([]);
+    p1Rows.push([cCell("Mã", 2), cCell("Chi tiết Quân hàm (4* → 1/)", 2), cCell("Sĩ quan", 2), cCell("QNCN", 2), cCell("Cộng", 2), cCell("", 2)]);
+    const mStart = p1Rows.length + 1;
+    app1.rankMatrix.forEach((m) => {
+      const rn = p1Rows.length + 1;
+      p1Rows.push([cCell(m.rankKey, 6), cCell(m.label, 5), cCell(m.sqCount, 7), cCell(m.qncnCount, 7), cCell(m.total, 7, `C${rn}+D${rn}`), cCell("", 5)]);
+    });
+    const mEnd = p1Rows.length;
+    p1Rows.push([
+      cCell("", 11),
+      cCell("Tổng cộng SQ + QNCN", 11),
+      cCell(0, 11, `SUM(C${mStart}:C${mEnd})`),
+      cCell(0, 11, `SUM(D${mStart}:D${mEnd})`),
+      cCell(0, 11, `SUM(E${mStart}:E${mEnd})`),
+      cCell("", 11)
+    ]);
+
+    p1Rows.push([]);
+    p1Rows.push([cCell("TT", 2), cCell("Nhóm chỉ tiêu đặc thù / Bếp ăn", 2), cCell("Tên chỉ tiêu", 2), cCell("Số lượng", 2), cCell("ĐVT", 2), cCell("Ghi chú", 2)]);
+    (app1.specialRows || []).forEach((sp, i) => {
+      p1Rows.push([cCell(i + 1, 6), cCell(sp.group, 5), cCell(sp.name, 5), cCell(Number(sp.quantity) || 0, 7), cCell(sp.uom || "", 6), cCell(sp.note || "", 5)]);
+    });
+
+    p1Rows.push([]);
+    p1Rows.push([cCell("TRỢ LÝ QUÂN NHU", 15), cCell("", 0), cCell("CHỦ NHIỆM HẬU CẦN", 15), cCell("", 0), cCell("CHỈ HUY ĐƠN VỊ", 15)]);
+    p1Rows.push([cCell("(Ký, ghi rõ họ tên)", 16), cCell("", 0), cCell("(Ký, ghi rõ họ tên)", 16), cCell("", 0), cCell("(Ký tên, đóng dấu)", 16)]);
+
+    // Sheet 2: Phụ lục III - Nhu cầu Quân trang & Cỡ số (3-tier merged headers + real Excel formulas)
+    const C = global.QTConstants;
+    const uCols = C.BUDGET_UNIFORM_SIZES || ["3", "4", "5", "3a", "3b", "3c", "4a", "4b", "4c", "5a", "5b", "5c", "6", "7", "Đo may"];
+    const sCols = C.SHOE_SIZES || [];
+    const hCols = C.HAT_SIZES || [];
+    const allSizeCols = [...uCols, ...sCols, ...hCols];
+
+    const colIdx = {
+      tt: 0, code: 1, name: 2, uom: 3, form: 4,
+      ql: 5, qt: 6,
+      sizeStart: 7,
+      sizeEnd: 7 + allSizeCols.length - 1
+    };
+    const dStart = colIdx.sizeEnd + 1;
+    colIdx.demandTotal = dStart;
+    colIdx.sqQncn = dStart + 1;
+    colIdx.hsqCs = dStart + 2;
+    colIdx.cnvqp = dStart + 3;
+    colIdx.nam = dStart + 4;
+    colIdx.nu = dStart + 5;
+    colIdx.stock = dStart + 6;
+    colIdx.inKind = dStart + 7;
+    colIdx.cash = dStart + 8;
+    colIdx.price = dStart + 9;
+    colIdx.amtDemand = dStart + 10;
+    colIdx.amtStock = dStart + 11;
+    colIdx.amtInKind = dStart + 12;
+    colIdx.amtCash = dStart + 13;
+    colIdx.amtProposed = dStart + 14;
+    const p3TotalCols = colIdx.amtProposed + 1;
+    const p3LastCol = colLetters(p3TotalCols - 1);
+
+    const p3Rows = [];
+    const p3Merges = [];
+    const tRow1 = new Array(p3TotalCols).fill(cCell("", 0));
+    tRow1[0] = cCell(`PHỤ LỤC III: NHU CẦU QUÂN TRANG THƯỜNG XUYÊN & CỠ SỐ NĂM ${yr} (${info.unitName || "Toàn đơn vị"})`, 3);
+    p3Rows.push(tRow1);
+    p3Merges.push(`A1:${p3LastCol}1`);
+
+    const tRow2 = new Array(p3TotalCols).fill(cCell("", 0));
+    tRow2[0] = cCell("Đơn vị tính tiền: 1.000 đồng · Tổng hợp tự động theo tiêu chuẩn năm & cỡ số quân nhân", 4);
+    p3Rows.push(tRow2);
+    p3Merges.push(`A2:${p3LastCol}2`);
+
+    // 3-tier headers on rows 3, 4, 5
+    const hA = new Array(p3TotalCols).fill(cCell("", 2));
+    const hB = new Array(p3TotalCols).fill(cCell("", 2));
+    const hC = new Array(p3TotalCols).fill(cCell("", 2));
+    ["TT", "Mã MH", "MẶT HÀNG", "ĐVT", "Hình thức / Đối tượng"].forEach((lbl, idx) => {
+      hA[idx] = cCell(lbl, 2);
+      p3Merges.push(`${colLetters(idx)}3:${colLetters(idx)}5`);
+    });
+    hA[colIdx.ql] = cCell("I. QUÂN SỐ BĐQT", 19);
+    p3Merges.push(`${colLetters(colIdx.ql)}3:${colLetters(colIdx.qt)}4`);
+    hC[colIdx.ql] = cCell("QS QL thông báo", 19);
+    hC[colIdx.qt] = cCell("QS BĐ quân trang", 19);
+
+    hA[colIdx.sizeStart] = cCell("II. CỠ SỐ QUÂN TRANG", 2);
+    p3Merges.push(`${colLetters(colIdx.sizeStart)}3:${colLetters(colIdx.sizeEnd)}3`);
+    hB[colIdx.sizeStart] = cCell("Quân phục", 2);
+    p3Merges.push(`${colLetters(colIdx.sizeStart)}4:${colLetters(colIdx.sizeStart + uCols.length - 1)}4`);
+    hB[colIdx.sizeStart + uCols.length] = cCell("Giày", 2);
+    p3Merges.push(`${colLetters(colIdx.sizeStart + uCols.length)}4:${colLetters(colIdx.sizeStart + uCols.length + sCols.length - 1)}4`);
+    hB[colIdx.sizeStart + uCols.length + sCols.length] = cCell("Mũ", 2);
+    p3Merges.push(`${colLetters(colIdx.sizeStart + uCols.length + sCols.length)}4:${colLetters(colIdx.sizeEnd)}4`);
+    allSizeCols.forEach((sz, idx) => { hC[colIdx.sizeStart + idx] = cCell(sz, 2); });
+
+    hA[colIdx.demandTotal] = cCell("III. NHU CẦU", 13);
+    p3Merges.push(`${colLetters(colIdx.demandTotal)}3:${colLetters(colIdx.nu)}3`);
+    hB[colIdx.demandTotal] = cCell("Cộng", 13);
+    p3Merges.push(`${colLetters(colIdx.demandTotal)}4:${colLetters(colIdx.demandTotal)}5`);
+    hB[colIdx.sqQncn] = cCell("Trong đó", 13);
+    p3Merges.push(`${colLetters(colIdx.sqQncn)}4:${colLetters(colIdx.nu)}4`);
+    ["SQ/QNCN", "HSQ-CS", "CNVQP", "Nam", "Nữ"].forEach((lbl, idx) => { hC[colIdx.sqQncn + idx] = cCell(lbl, 13); });
+
+    hA[colIdx.stock] = cCell("IV. TỒN KHO", 14);
+    p3Merges.push(`${colLetters(colIdx.stock)}3:${colLetters(colIdx.stock)}5`);
+
+    hA[colIdx.inKind] = cCell("V. ĐỀ NGHỊ BẢO ĐẢM", 19);
+    p3Merges.push(`${colLetters(colIdx.inKind)}3:${colLetters(colIdx.cash)}4`);
+    hC[colIdx.inKind] = cCell("Nhận hiện vật", 19);
+    hC[colIdx.cash] = cCell("Nhận tiền mặt/TTV", 19);
+
+    hA[colIdx.price] = cCell("Giá KH\n(1.000đ)", 2);
+    p3Merges.push(`${colLetters(colIdx.price)}3:${colLetters(colIdx.price)}5`);
+
+    hA[colIdx.amtDemand] = cCell("THÀNH TIỀN (1.000đ)", 2);
+    p3Merges.push(`${colLetters(colIdx.amtDemand)}3:${colLetters(colIdx.amtProposed)}4`);
+    ["Nhu cầu", "Tồn kho", "Nhận hiện vật", "Tiền mặt/TTV", "Cộng Đề nghị"].forEach((lbl, idx) => {
+      hC[colIdx.amtDemand + idx] = cCell(lbl, 2);
+    });
+
+    p3Rows.push(hA, hB, hC);
+
+    const p3DataStart = p3Rows.length + 1;
+    app3.rows.forEach((r, idx) => {
+      const rn = p3Rows.length + 1;
+      const cDem = colLetters(colIdx.demandTotal);
+      const cSq = colLetters(colIdx.sqQncn);
+      const cCnv = colLetters(colIdx.cnvqp);
+      const cSto = colLetters(colIdx.stock);
+      const cInK = colLetters(colIdx.inKind);
+      const cCas = colLetters(colIdx.cash);
+      const cPrc = colLetters(colIdx.price);
+      const cAmtInK = colLetters(colIdx.amtInKind);
+      const cAmtCas = colLetters(colIdx.amtCash);
+
+      p3Rows.push([
+        cCell(idx + 1, 6),
+        cCell(r.item.code, 6),
+        cCell(r.item.name, 5),
+        cCell(r.item.unitOfMeasure, 6),
+        cCell(r.targetLabel && r.targetLabel !== "Tổng hợp" ? `${r.formLabel} · ${r.targetLabel}` : r.formLabel, 6),
+        cCell(r.qlNotified, 7),
+        cCell(r.qtAssured, 7),
+        ...allSizeCols.map((sz) => cCell(r.sizeCounts[sz] || 0, 7)),
+        cCell(r.demandTotal, 11, `SUM(${cSq}${rn}:${cCnv}${rn})`),
+        cCell(r.demandSqQncn, 7),
+        cCell(r.demandHsqCs, 7),
+        cCell(r.demandCnvqp, 7),
+        cCell(r.demandNam, 7),
+        cCell(r.demandNu, 7),
+        cCell(r.stockQty, 7),
+        cCell(r.inKindQty, 7, `MAX(0,${cDem}${rn}-${cSto}${rn}-${cCas}${rn})`),
+        cCell(r.cashQty, 7),
+        cCell(Number(r.unitPriceThousand.toFixed(2)), 8),
+        cCell(Number(r.amountDemand.toFixed(2)), 8, `${cDem}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountStock.toFixed(2)), 8, `${cSto}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountInKind.toFixed(2)), 8, `${cInK}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountCash.toFixed(2)), 8, `${cCas}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountProposed.toFixed(2)), 12, `${cAmtInK}${rn}+${cAmtCas}${rn}`)
+      ]);
+    });
+    const p3DataEnd = p3Rows.length;
+
+    const t = app3.totals;
+    if (app3.rows.length > 0) {
+      const totRow = [
+        cCell("TỔNG CỘNG", 11), cCell("", 11), cCell("", 11), cCell("", 11), cCell("", 11)
+      ];
+      const pushSumCol = (c, cached, isDec) => {
+        const cL = colLetters(c);
+        totRow.push(cCell(cached, isDec ? 12 : 11, `SUM(${cL}${p3DataStart}:${cL}${p3DataEnd})`));
+      };
+      pushSumCol(colIdx.ql, t.qlNotified, false);
+      pushSumCol(colIdx.qt, t.qtAssured, false);
+      allSizeCols.forEach((sz, idx) => pushSumCol(colIdx.sizeStart + idx, t.sizeCounts[sz] || 0, false));
+      pushSumCol(colIdx.demandTotal, t.demandTotal, false);
+      pushSumCol(colIdx.sqQncn, t.demandSqQncn, false);
+      pushSumCol(colIdx.hsqCs, t.demandHsqCs, false);
+      pushSumCol(colIdx.cnvqp, t.demandCnvqp, false);
+      pushSumCol(colIdx.nam, t.demandNam, false);
+      pushSumCol(colIdx.nu, t.demandNu, false);
+      pushSumCol(colIdx.stock, t.stockQty, false);
+      pushSumCol(colIdx.inKind, t.inKindQty, false);
+      pushSumCol(colIdx.cash, t.cashQty, false);
+      totRow.push(cCell("—", 11));
+      pushSumCol(colIdx.amtDemand, Number(t.amountDemand.toFixed(2)), true);
+      pushSumCol(colIdx.amtStock, Number(t.amountStock.toFixed(2)), true);
+      pushSumCol(colIdx.amtInKind, Number(t.amountInKind.toFixed(2)), true);
+      pushSumCol(colIdx.amtCash, Number(t.amountCash.toFixed(2)), true);
+      pushSumCol(colIdx.amtProposed, Number(t.amountProposed.toFixed(2)), true);
+
+      const totRn = p3Rows.length + 1;
+      p3Rows.push(totRow);
+      p3Merges.push(`A${totRn}:E${totRn}`);
+    }
+
+    // Signature block on Sheet 2
+    p3Rows.push([]);
+    const p3Sig1 = new Array(p3TotalCols).fill(cCell("", 0));
+    const p3Sig2 = new Array(p3TotalCols).fill(cCell("", 0));
+    p3Sig1[2] = cCell("TRỢ LÝ QUÂN NHU", 15);
+    p3Sig1[colIdx.demandTotal] = cCell("CHỦ NHIỆM HẬU CẦN", 15);
+    p3Sig1[colIdx.amtInKind] = cCell("CHỈ HUY ĐƠN VỊ", 15);
+    p3Sig2[2] = cCell("(Ký, ghi rõ họ tên)", 16);
+    p3Sig2[colIdx.demandTotal] = cCell("(Ký, ghi rõ họ tên)", 16);
+    p3Sig2[colIdx.amtInKind] = cCell("(Ký tên, đóng dấu)", 16);
+    p3Rows.push(p3Sig1, p3Sig2);
+
+    const p1Cols = [7, 42, 16, 16, 16, 26];
+    const p3Cols = [5, 13, 24, 7, 16, 10, 10, ...allSizeCols.map(() => 5), 10, 9, 9, 9, 8, 8, 9, 10, 10, 11, 13, 13, 13, 13, 14];
+
+    return createWorkbookBlob([
+      { name: "PhuLuc_I_QuanSo_BepAn", rows: p1Rows, merges: p1Merges, cols: p1Cols, landscape: true },
+      { name: "PhuLuc_III_NhuCau_CoSo", rows: p3Rows, merges: p3Merges, cols: p3Cols, landscape: true }
     ]);
   }
 
   global.QTExcel = {
     exportAllToExcel,
     exportDistributionBatchToExcel,
+    exportBudgetToExcel,
     parseXlsxFile,
     parseCsvText,
-    importWorkbookSheets
+    importWorkbookSheets,
+    buildZip
   };
 })(window);

@@ -25,6 +25,14 @@
     distribution: {
       title: "Danh sách Cấp phát & Thu hồi Quân trang",
       subtitle: "Biểu mẫu cấp phát/thu hồi theo thứ tự đơn vị, tính Cộng/Mang sang và Tổng hợp cỡ số xuất kho"
+    },
+    budget: {
+      title: "Tổng hợp Dự toán & Nhu cầu Quân trang",
+      subtitle: "Phụ lục I (Yếu tố quân số, bếp ăn) và Phụ lục III (Nhu cầu quân trang thường xuyên & cỡ số)"
+    },
+    snapshots: {
+      title: "Lưu trữ thường xuyên & Chốt kỳ Snapshot",
+      subtitle: "Đóng băng dữ liệu theo Đợt/Quý/Năm để tra cứu quyết toán, đối chiếu biến động và xuất báo cáo chuẩn Excel/Word"
     }
   };
 
@@ -152,6 +160,8 @@
     else if (activeTab === "items") global.QTUIItems.render();
     else if (activeTab === "entitlements") global.QTUIEntitlements.render();
     else if (activeTab === "distribution") global.QTUIDistribution.render();
+    else if (activeTab === "budget") global.QTUIBudget.render();
+    else if (activeTab === "snapshots") global.QTUISnapshots.render();
   }
 
   function refreshAll() {
@@ -165,6 +175,10 @@
     if (pkgBadge) pkgBadge.textContent = (snap.entitlementPackages || []).length;
     const batchBadge = document.getElementById("nav-count-batches");
     if (batchBadge) batchBadge.textContent = (snap.distributionBatches || []).length;
+    const budgetBadge = document.getElementById("nav-count-budget");
+    if (budgetBadge) budgetBadge.textContent = snap.meta.activeEntitlementYear || 2026;
+    const snapBadge = document.getElementById("nav-count-snapshots");
+    if (snapBadge) snapBadge.textContent = (snap.snapshots || []).length;
 
     const indicator = document.getElementById("storage-indicator");
     const statusText = document.getElementById("storage-status-text");

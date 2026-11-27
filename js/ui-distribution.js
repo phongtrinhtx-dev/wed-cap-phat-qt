@@ -358,12 +358,17 @@
               <option value="25" ${Number(activeBatch.rowsPerPage) === 25 ? "selected" : ""}>25 dòng / trang</option>
             </select>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn btn-outline btn-sm" id="btn-autofill-entitlements" title="Tự động điền lại cột Cấp phát theo Tiêu chuẩn năm (Bước 2)">🔄 Điền từ Tiêu chuẩn</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <span class="badge ${activeBatch.status === "Đã chốt sổ" ? "badge-amber" : "badge-green"}">
+              ${activeBatch.status === "Đã chốt sổ" ? "🔒 Đã chốt sổ" : "🔄 Đồng bộ động"}
+            </span>
+            <button class="btn btn-outline btn-sm" id="btn-autofill-entitlements" title="Tự động điền lại cột Cấp phát theo Tiêu chuẩn năm (Bước 2)" ${activeBatch.status === "Đã chốt sổ" ? "disabled" : ""}>🔄 Điền từ Tiêu chuẩn</button>
             <button class="btn btn-outline btn-sm" id="btn-edit-batch">⚙️ Cấu hình đợt</button>
             <button class="btn btn-outline btn-sm" id="btn-new-batch">+ Tạo đợt mới</button>
             <button class="btn btn-soft-danger btn-sm" id="btn-del-batch">Xóa đợt</button>
-            <button class="btn btn-outline btn-sm" id="btn-export-batch-xlsx">📊 Xuất Excel đợt</button>
+            <button class="btn btn-outline btn-sm" id="btn-export-batch-xlsx">📊 Xuất Excel (.xlsx)</button>
+            <button class="btn btn-outline btn-sm" id="btn-export-batch-docx">📄 Xuất Word (.docx)</button>
+            <button class="btn btn-outline btn-sm" id="btn-snapshot-batch">🔒 Chốt kỳ</button>
             <button class="btn btn-primary btn-sm" id="btn-print-sheet">🖨️ In biểu mẫu (A4)</button>
           </div>
         </div>
@@ -490,6 +495,29 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       global.QTApp.toast(`Đã xuất Excel biểu mẫu ${activeBatch.code}.`);
     });
+    document.getElementById("btn-export-batch-docx").addEventListener("click", () => {
+      const blob = global.QTDocx.exportDistributionBatchToDocx(activeBatch, model);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${activeBatch.code.toLowerCase()}-${activeBatch.batchDate}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      global.QTApp.toast(`Đã xuất Word (.docx) biểu mẫu ${activeBatch.code}.`);
+    });
+    document.getElementById("btn-snapshot-batch").addEventListener("click", () => {
+      if (global.QTUISnapshots) {
+        global.QTUISnapshots.openCreateSnapshotModal({
+          periodType: "Đợt cấp phát",
+          year: activeBatch.year,
+          batchId: activeBatch.id,
+          code: `CHOT-${activeBatch.code}`,
+          name: `Chốt sổ ${activeBatch.name}`
+        });
+      }
+    });
 
     document.getElementById("btn-del-batch").addEventListener("click", async () => {
       const ok = await global.QTApp.confirmDialog(
@@ -525,7 +553,7 @@
       const side = inputEl.dataset.side;
       const iid = inputEl.dataset.iid;
       if (!activeBatch.entries[pid]) {
-        activeBatch.entries[pid] = { issue: {}, recover: {}, note: "" };
+        activeBatch.entries[pid] = { issue: {}, recover: {}, note: "", manualIssue: {} };
       }
       if (side === "note") {
         activeBatch.entries[pid].note = inputEl.value;
@@ -533,6 +561,10 @@
         const val = Math.max(0, parseInt(inputEl.value, 10) || 0);
         if (!activeBatch.entries[pid][side]) activeBatch.entries[pid][side] = {};
         activeBatch.entries[pid][side][iid] = val;
+        if (side === "issue") {
+          if (!activeBatch.entries[pid].manualIssue) activeBatch.entries[pid].manualIssue = {};
+          activeBatch.entries[pid].manualIssue[iid] = true;
+        }
         inputEl.classList.toggle("nonzero", val > 0);
       }
       clearTimeout(saveTimer);
@@ -731,6 +763,7 @@
 
   global.QTUIDistribution = {
     render,
+    buildSheetModel,
     UNIFORM_COLS,
     SHOE_COLS,
     HAT_COLS

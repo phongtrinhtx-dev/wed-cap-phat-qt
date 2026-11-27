@@ -14,7 +14,7 @@
         <div class="brand-emblem" aria-hidden="true">★</div>
         <div>
           <div class="brand-title">Quản Lý Quân Trang</div>
-          <div class="brand-subtitle">Giai đoạn 1 &amp; 2 · Danh mục &amp; Tiêu chuẩn</div>
+          <div class="brand-subtitle">Giai đoạn 1–5 · Toàn trình &amp; Lưu trữ</div>
         </div>
       </div>
 
@@ -48,6 +48,16 @@
           <span>Cấp phát &amp; Thu hồi</span>
           <span class="nav-badge" id="nav-count-batches">0</span>
         </button>
+        <button class="nav-item" data-tab="budget">
+          <span class="nav-icon">📈</span>
+          <span>Dự toán &amp; Nhu cầu</span>
+          <span class="nav-badge" id="nav-count-budget">2026</span>
+        </button>
+        <button class="nav-item" data-tab="snapshots">
+          <span class="nav-icon">🔒</span>
+          <span>Lưu trữ &amp; Snapshot</span>
+          <span class="nav-badge" id="nav-count-snapshots">0</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -55,7 +65,7 @@
           <span class="dot"></span>
           <span id="storage-status-text">Đang khởi tạo CSDL...</span>
         </div>
-        <div class="sidebar-version">Cơ sở dữ liệu nội bộ · v3.0</div>
+        <div class="sidebar-version">Cơ sở dữ liệu nội bộ · v5.0</div>
       </div>
     </aside>
 
@@ -100,6 +110,12 @@
 
         <!-- Tab 6: Distribution & Recovery (Phase 3) -->
         <section class="tab-panel" id="tab-distribution"></section>
+
+        <!-- Tab 7: Budget & Demand Appendices (Phase 4) -->
+        <section class="tab-panel" id="tab-budget"></section>
+
+        <!-- Tab 8: Snapshots & Archiving (Phase 5) -->
+        <section class="tab-panel" id="tab-snapshots"></section>
       </main>
     </div>
   </div>
@@ -128,12 +144,15 @@
   <script src="js/db.js"></script>
   <script src="js/seed.js"></script>
   <script src="js/excel.js"></script>
+  <script src="js/docx.js"></script>
   <script src="js/ui-overview.js"></script>
   <script src="js/ui-units.js"></script>
   <script src="js/ui-personnel.js"></script>
   <script src="js/ui-items.js"></script>
   <script src="js/ui-entitlements.js"></script>
   <script src="js/ui-distribution.js"></script>
+  <script src="js/ui-budget.js"></script>
+  <script src="js/ui-snapshots.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

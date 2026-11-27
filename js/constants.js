@@ -27,7 +27,9 @@
     { value: "2*", label: "2* - Trung tướng", group: "Cấp Tướng" },
     { value: "3*", label: "3* - Thượng tướng", group: "Cấp Tướng" },
     { value: "4*", label: "4* - Đại tướng", group: "Cấp Tướng" },
-    { value: "CNVQP", label: "CNVQP - Công nhân & Viên chức QP", group: "CNVQP" }
+    { value: "CNVQP", label: "CNVQP - Công nhân & Viên chức QP", group: "CNVQP" },
+    { value: "VCQP", label: "VCQP - Viên chức quốc phòng", group: "CNVQP" },
+    { value: "CNQP", label: "CNQP - Công nhân quốc phòng", group: "CNVQP" }
   ];
 
   function getRankGroup(rankValue) {
@@ -38,17 +40,19 @@
     if (v.includes("CN")) return "QNCN";
     if (v.includes("//")) return "Cấp Tá";
     if (v.includes("/")) return "Cấp Úy";
-    if (v.includes("CNVQP")) return "CNVQP";
+    if (v.includes("CNVQP") || v.includes("VCQP") || v.includes("CNQP")) return "CNVQP";
     return "HSQ-BS";
   }
 
   const QTConstants = {
-    SCHEMA_VERSION: 3,
+    SCHEMA_VERSION: 5,
     DB_NAME: "TheoDoiQuanTrangDB",
-    DB_VERSION: 3,
+    DB_VERSION: 5,
 
     MAX_DISTRIBUTION_ITEM_COLS: 30,
     BATCH_STATUSES: ["Đang lập", "Đã chốt sổ"],
+    SNAPSHOT_PERIOD_TYPES: ["Đợt cấp phát", "Quý", "Năm"],
+    SNAPSHOT_QUARTERS: ["Cả năm", "Quý I", "Quý II", "Quý III", "Quý IV"],
 
     RANKS,
     getRankGroup,
@@ -83,6 +87,7 @@
     CLIMATE_ZONES: [
       "Vùng rét 1",
       "Vùng rét 2",
+      "Khu rét đậm",
       "Khu vực phía Bắc",
       "Khu vực miền Trung",
       "Khu vực phía Nam"
@@ -115,6 +120,15 @@
       "4a", "4b", "4c",
       "5a", "5b", "5c",
       "3", "4", "5", "6", "7",
+      "Đo may"
+    ],
+
+    BUDGET_UNIFORM_SIZES: [
+      "3", "4", "5",
+      "3a", "3b", "3c",
+      "4a", "4b", "4c",
+      "5a", "5b", "5c",
+      "6", "7",
       "Đo may"
     ],
 

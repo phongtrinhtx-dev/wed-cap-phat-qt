@@ -66,7 +66,7 @@
       <div class="overview-grid">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Cấu trúc Cơ sở dữ liệu (Giai đoạn 1–3)</h2>
+            <h2 class="card-title">Cấu trúc Cơ sở dữ liệu (Giai đoạn 1–5)</h2>
             <span class="badge badge-green">Schema v${info.schemaVersion}</span>
           </div>
           <div class="card-body">
@@ -117,6 +117,24 @@
                 </div>
                 <div class="schema-fields">
                   Lưu danh sách cột <code>issueItemIds</code> / <code>recoverItemIds</code> (tối đa 30 cột), bảng kê số lượng thực cấp/thu hồi từng quân nhân (<code>entries</code>), phân nhóm đơn vị, ngắt trang <code>Cộng</code>/<code>Mang sang</code> và Bảng tổng hợp cỡ số.
+                </div>
+              </div>
+              <div class="schema-item">
+                <div class="schema-item-head">
+                  <strong>6. Dự toán &amp; Nhu cầu Quân trang (<code>budgetPlans</code>)</strong>
+                  <span class="badge badge-neutral">${(snap.budgetPlans || []).length} kỳ dự toán</span>
+                </div>
+                <div class="schema-fields">
+                  Lưu điều chỉnh Phụ lục I (<code>appendix1Adj</code>, chỉ tiêu đặc thù/bếp ăn <code>specialRows</code>) và số liệu đối trừ Phụ lục III (<code>appendix3Overrides</code>: QS thông báo, Tồn kho, Nhận tiền mặt/TTV) theo năm và đơn vị.
+                </div>
+              </div>
+              <div class="schema-item">
+                <div class="schema-item-head">
+                  <strong>7. Lưu trữ Lịch sử &amp; Snapshot Quyết toán (<code>snapshots</code>)</strong>
+                  <span class="badge badge-neutral">${(snap.snapshots || []).length} snapshot</span>
+                </div>
+                <div class="schema-fields">
+                  Đóng băng toàn bộ dữ liệu quân nhân, cỡ số, tiêu chuẩn và đơn giá tại thời điểm chốt kỳ (Đợt/Quý/Năm); hỗ trợ đối chiếu chênh lệch với hiện tại và xuất lại báo cáo Excel (<code>.xlsx</code>) / Word (<code>.docx</code>).
                 </div>
               </div>
             </div>

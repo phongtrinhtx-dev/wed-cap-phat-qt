@@ -206,6 +206,19 @@
       entitlementPackages: p2.entitlementPackages,
       entitlementOverrides: p2.entitlementOverrides
     });
+    const p4 = buildPhase4SeedData({ units, personnel, items });
+    const partialCache = {
+      units,
+      personnel,
+      items,
+      itemPrices,
+      entitlementPackages: p2.entitlementPackages,
+      entitlementOverrides: p2.entitlementOverrides,
+      entitlementHistory: p2.entitlementHistory,
+      distributionBatches: p3.distributionBatches,
+      budgetPlans: p4.budgetPlans
+    };
+    const p5 = buildPhase5SeedData(partialCache);
     return {
       units,
       personnel,
@@ -214,7 +227,9 @@
       entitlementPackages: p2.entitlementPackages,
       entitlementOverrides: p2.entitlementOverrides,
       entitlementHistory: p2.entitlementHistory,
-      distributionBatches: p3.distributionBatches
+      distributionBatches: p3.distributionBatches,
+      budgetPlans: p4.budgetPlans,
+      snapshots: p5.snapshots
     };
   }
 
@@ -591,6 +606,9 @@
         year: 2026,
         batchDate: "2026-04-15",
         unitFilterIds: [],
+        autoSync: true,
+        syncPersonnelList: true,
+        includeDischarged: false,
         personnelIds: activePersonnel.map((p) => p.id),
         issueItemIds,
         recoverItemIds,
@@ -608,6 +626,9 @@
         year: 2026,
         batchDate: "2026-11-20",
         unitFilterIds: [],
+        autoSync: false,
+        syncPersonnelList: false,
+        includeDischarged: true,
         personnelIds: dischargedOrTransfer.map((p) => p.id),
         issueItemIds: ["it_qp_he_gbd"].filter((id) => itemsMap.has(id)),
         recoverItemIds,
@@ -623,5 +644,128 @@
     return { distributionBatches };
   }
 
-  global.QTSeed = { buildSeedData, buildPhase2SeedData, buildPhase3SeedData };
+  function buildPhase4SeedData() {
+    const now = "2026-11-27T08:00:00.000Z";
+    const budgetPlans = [
+      {
+        id: "budget_2026_ALL",
+        year: 2026,
+        unitScopeId: "ALL",
+        appendix1Adj: {
+          ph_ccd_first: 1
+        },
+        appendix1Notes: {
+          ph_ccd_first: "Dự kiến 01 đồng chí chuyển chế độ QNCN trong quý III/2026",
+          zone_ret_1: "Quân số Tiểu đoàn 1 đóng quân khu vực núi cao"
+        },
+        specialRows: [
+          {
+            id: "sp_dbdv_2026",
+            group: "Huấn luyện / DBĐV / Dã ngoại",
+            name: "Huấn luyện quân nhân dự bị động viên (DBĐV)",
+            quantity: 35,
+            uom: "Người/đợt",
+            note: "Đợt huấn luyện 15 ngày quý III/2026 (dùng chung quân trang huấn luyện)"
+          },
+          {
+            id: "sp_dangoai_2026",
+            group: "Huấn luyện / DBĐV / Dã ngoại",
+            name: "Diễn tập dã ngoại, hành quân mang vác",
+            quantity: 120,
+            uom: "Lượt người",
+            note: "Bổ sung quân trang dã ngoại, tăng bạt, dây lưng"
+          },
+          {
+            id: "sp_bep_sq_2026",
+            group: "Bếp ăn",
+            name: "Bếp ăn tập trung - Bếp Sĩ quan, QNCN",
+            quantity: 1,
+            uom: "Bếp (10 người ăn)",
+            note: "Khối cơ quan Trung đoàn & Tiểu đoàn"
+          },
+          {
+            id: "sp_bep_cs_2026",
+            group: "Bếp ăn",
+            name: "Bếp ăn tập trung - Bếp HSQ-BS",
+            quantity: 2,
+            uom: "Bếp (D1 & D2)",
+            note: "Bảo đảm trang bị nhà ăn, nồi quân dụng, tạp dề nấu ăn"
+          },
+          {
+            id: "sp_bep_nv_2026",
+            group: "Bếp ăn",
+            name: "Nhân viên phục vụ bếp ăn / Nuôi quân",
+            quantity: 4,
+            uom: "Người",
+            note: "Trang bị quần áo bảo hộ bếp, mũ bếp, ủng cao su"
+          }
+        ],
+        appendix3Overrides: {
+          it_qp_he_gbd: { stockQty: 2, cashQty: 0 },
+          it_bit_tat: { stockQty: 6, cashQty: 12 },
+          it_khan_mat: { stockQty: 4, cashQty: 8 },
+          it_gd_uy: { stockQty: 1, cashQty: 2 },
+          it_mu_mem: { stockQty: 2, cashQty: 0 }
+        },
+        createdAt: now,
+        updatedAt: now
+      }
+    ];
+    return { budgetPlans };
+  }
+
+  function buildPhase5SeedData(cache) {
+    const clone = (o) => JSON.parse(JSON.stringify(o));
+    const units = cache.units || [];
+    const personnel = cache.personnel || [];
+    const items = cache.items || [];
+    const itemPrices = cache.itemPrices || [];
+    const entitlementPackages = cache.entitlementPackages || [];
+    const entitlementOverrides = cache.entitlementOverrides || [];
+    const budgetPlans = cache.budgetPlans || [];
+
+    // Tạo 01 Snapshot mẫu đã chốt đầu năm 2026 với đơn giá tham chiếu năm 2025 để demo đối chiếu biến động giá & quân số
+    const prices2025 = itemPrices.filter((p) => String(p.effectiveDate) < "2026-01-01");
+    const plan2026 = budgetPlans.find((b) => Number(b.year) === 2026) || {
+      id: "budget_2026_ALL",
+      year: 2026,
+      unitScopeId: "ALL",
+      appendix1Adj: {},
+      appendix1Notes: {},
+      specialRows: [],
+      appendix3Overrides: {}
+    };
+
+    const frozenData = {
+      units: clone(units),
+      personnel: clone(personnel.filter((p) => p.id !== "qn_08")), // Trước khi qn_08 chuyển đến tháng 09/2026
+      items: clone(items),
+      itemPrices: clone(prices2025.length > 0 ? prices2025 : itemPrices),
+      entitlementPackages: clone(entitlementPackages),
+      entitlementOverrides: [],
+      distributionBatch: null,
+      budgetPlan: clone(plan2026)
+    };
+
+    const snapshots = [
+      {
+        id: "snap_seed_q1_2026",
+        code: "CHOT-Q1-2026",
+        name: "Chốt dự toán Quý I/2026 (Mốc đơn giá đầu năm)",
+        periodType: "Quý",
+        year: 2026,
+        quarter: "Quý I",
+        unitScopeId: "ALL",
+        batchId: null,
+        actor: "Thiếu tá Trần Minh Tuấn - Ban HCKT",
+        note: "Snapshot đối chiếu trước biến động điều động Q3 và đợt điều chỉnh đơn giá 2026.",
+        frozenData,
+        computed: null,
+        createdAt: "2026-03-31T16:30:00.000Z"
+      }
+    ];
+    return { snapshots };
+  }
+
+  global.QTSeed = { buildSeedData, buildPhase2SeedData, buildPhase3SeedData, buildPhase4SeedData, buildPhase5SeedData };
 })(window);

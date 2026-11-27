@@ -23,6 +23,8 @@
     "entitlementOverrides",
     "entitlementHistory",
     "distributionBatches",
+    "budgetPlans",
+    "snapshots",
     "meta"
   ];
   const LS_KEY = "TheoDoiQuanTrangDB_v1_fallback";
@@ -39,6 +41,8 @@
       entitlementOverrides: [],
       entitlementHistory: [],
       distributionBatches: [],
+      budgetPlans: [],
+      snapshots: [],
       meta: {
         schemaVersion: C.SCHEMA_VERSION,
         moneyUnit: "vnd", // "vnd" | "thousand"
@@ -47,6 +51,8 @@
         seedInitialized: false,
         phase2SeedInitialized: false,
         phase3SeedInitialized: false,
+        phase4SeedInitialized: false,
+        phase5SeedInitialized: false,
         lastUpdated: nowIso()
       }
     }
@@ -104,6 +110,15 @@
           const s = db.createObjectStore("distributionBatches", { keyPath: "id" });
           s.createIndex("year", "year", { unique: false });
           s.createIndex("code", "code", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("budgetPlans")) {
+          const s = db.createObjectStore("budgetPlans", { keyPath: "id" });
+          s.createIndex("year", "year", { unique: false });
+        }
+        if (!db.objectStoreNames.contains("snapshots")) {
+          const s = db.createObjectStore("snapshots", { keyPath: "id" });
+          s.createIndex("year", "year", { unique: false });
+          s.createIndex("periodType", "periodType", { unique: false });
         }
         if (!db.objectStoreNames.contains("meta")) {
           db.createObjectStore("meta", { keyPath: "key" });
@@ -192,6 +207,8 @@
         idbReplaceStore("entitlementOverrides", state.cache.entitlementOverrides),
         idbReplaceStore("entitlementHistory", state.cache.entitlementHistory),
         idbReplaceStore("distributionBatches", state.cache.distributionBatches),
+        idbReplaceStore("budgetPlans", state.cache.budgetPlans),
+        idbReplaceStore("snapshots", state.cache.snapshots),
         idbReplaceStore("meta", [{ key: "config", value: state.cache.meta }])
       ]);
     }
@@ -202,7 +219,7 @@
     try {
       state.db = await openIndexedDB();
       state.mode = "indexeddb";
-      const [units, personnel, items, itemPrices, packages, overrides, history, batches, metaRows] = await Promise.all([
+      const [units, personnel, items, itemPrices, packages, overrides, history, batches, budgetPlans, snapshots, metaRows] = await Promise.all([
         idbGetAll("units"),
         idbGetAll("personnel"),
         idbGetAll("items"),
@@ -211,6 +228,8 @@
         idbGetAll("entitlementOverrides"),
         idbGetAll("entitlementHistory"),
         idbGetAll("distributionBatches"),
+        idbGetAll("budgetPlans"),
+        idbGetAll("snapshots"),
         idbGetAll("meta")
       ]);
       state.cache.units = units;
@@ -221,6 +240,8 @@
       state.cache.entitlementOverrides = overrides;
       state.cache.entitlementHistory = history;
       state.cache.distributionBatches = batches;
+      state.cache.budgetPlans = budgetPlans || [];
+      state.cache.snapshots = snapshots || [];
       const cfg = metaRows.find((r) => r.key === "config");
       if (cfg && cfg.value) {
         state.cache.meta = Object.assign({}, state.cache.meta, cfg.value);
@@ -240,6 +261,8 @@
           state.cache.entitlementOverrides = parsed.entitlementOverrides || [];
           state.cache.entitlementHistory = parsed.entitlementHistory || [];
           state.cache.distributionBatches = parsed.distributionBatches || [];
+          state.cache.budgetPlans = parsed.budgetPlans || [];
+          state.cache.snapshots = parsed.snapshots || [];
           if (parsed.meta) {
             state.cache.meta = Object.assign({}, state.cache.meta, parsed.meta);
           }
@@ -272,6 +295,18 @@
         state.cache.meta.phase3SeedInitialized = true;
         dirty = true;
       }
+      if (!state.cache.meta.phase4SeedInitialized && state.cache.budgetPlans.length === 0 && global.QTSeed.buildPhase4SeedData) {
+        const p4 = global.QTSeed.buildPhase4SeedData(state.cache);
+        state.cache.budgetPlans = p4.budgetPlans;
+        state.cache.meta.phase4SeedInitialized = true;
+        dirty = true;
+      }
+      if (!state.cache.meta.phase5SeedInitialized && state.cache.snapshots.length === 0 && global.QTSeed.buildPhase5SeedData) {
+        const p5 = global.QTSeed.buildPhase5SeedData(state.cache);
+        state.cache.snapshots = p5.snapshots;
+        state.cache.meta.phase5SeedInitialized = true;
+        dirty = true;
+      }
       if (dirty) {
         state.cache.meta.schemaVersion = C.SCHEMA_VERSION;
         await syncAllToStorage();
@@ -292,10 +327,14 @@
     state.cache.entitlementOverrides = seed.entitlementOverrides || [];
     state.cache.entitlementHistory = seed.entitlementHistory || [];
     state.cache.distributionBatches = seed.distributionBatches || [];
+    state.cache.budgetPlans = seed.budgetPlans || [];
+    state.cache.snapshots = seed.snapshots || [];
     state.cache.meta.customSizeFields = JSON.parse(JSON.stringify(C.DEFAULT_CUSTOM_SIZE_FIELDS));
     state.cache.meta.seedInitialized = true;
     state.cache.meta.phase2SeedInitialized = true;
     state.cache.meta.phase3SeedInitialized = true;
+    state.cache.meta.phase4SeedInitialized = true;
+    state.cache.meta.phase5SeedInitialized = true;
     state.cache.meta.schemaVersion = C.SCHEMA_VERSION;
     await syncAllToStorage();
   }
@@ -309,9 +348,13 @@
     state.cache.entitlementOverrides = [];
     state.cache.entitlementHistory = [];
     state.cache.distributionBatches = [];
+    state.cache.budgetPlans = [];
+    state.cache.snapshots = [];
     state.cache.meta.seedInitialized = true;
     state.cache.meta.phase2SeedInitialized = true;
     state.cache.meta.phase3SeedInitialized = true;
+    state.cache.meta.phase4SeedInitialized = true;
+    state.cache.meta.phase5SeedInitialized = true;
     await syncAllToStorage();
   }
 
@@ -434,6 +477,7 @@
     }
 
     await idbPut("units", record);
+    await syncOpenDistributionBatches();
     await saveMetaKey("lastUpdated", now);
     return record;
   }
@@ -500,6 +544,7 @@
     };
 
     let record;
+    const isNew = !payload.id;
     if (payload.id) {
       const idx = state.cache.personnel.findIndex((p) => p.id === payload.id);
       if (idx === -1) throw new Error("Không tìm thấy hồ sơ quân nhân.");
@@ -511,6 +556,7 @@
     }
 
     await idbPut("personnel", record);
+    await syncOpenDistributionBatches({ addedPersonId: isNew ? record.id : null, updatedPersonId: record.id });
     await saveMetaKey("lastUpdated", now);
     return record;
   }
@@ -518,6 +564,7 @@
   async function deletePersonnel(id) {
     state.cache.personnel = state.cache.personnel.filter((p) => p.id !== id);
     await idbDelete("personnel", id);
+    await syncOpenDistributionBatches({ deletedPersonId: id });
     await saveMetaKey("lastUpdated", nowIso());
   }
 
@@ -710,13 +757,16 @@
     }
 
     await idbPut("entitlementPackages", record);
+    await syncOpenDistributionBatches({ year: record.year });
     await saveMetaKey("lastUpdated", now);
     return record;
   }
 
   async function deleteEntitlementPackage(id) {
+    const target = state.cache.entitlementPackages.find((p) => p.id === id);
     state.cache.entitlementPackages = state.cache.entitlementPackages.filter((p) => p.id !== id);
     await idbDelete("entitlementPackages", id);
+    await syncOpenDistributionBatches({ year: target ? target.year : null });
     await saveMetaKey("lastUpdated", nowIso());
   }
 
@@ -837,6 +887,7 @@
       await idbPut("entitlementHistory", h);
     }
 
+    await syncOpenDistributionBatches({ year: yr, updatedPersonId: personnelId });
     await saveMetaKey("lastUpdated", now);
     return historyEntries.length;
   }
@@ -868,6 +919,7 @@
 
     state.cache.entitlementOverrides = state.cache.entitlementOverrides.filter((o) => o.id !== existing.id);
     await idbDelete("entitlementOverrides", existing.id);
+    await syncOpenDistributionBatches({ year: yr, updatedPersonId: personnelId });
     await saveMetaKey("lastUpdated", now);
   }
 
@@ -933,6 +985,265 @@
     await saveMetaKey("lastUpdated", nowIso());
   }
 
+  // --- CRUD: Budget Plans (Phase 4) ---
+  function getBudgetPlan(year, unitScopeId) {
+    const yr = parseInt(year, 10) || 2026;
+    const scope = unitScopeId || "ALL";
+    return state.cache.budgetPlans.find(
+      (b) => Number(b.year) === yr && (b.unitScopeId || "ALL") === scope
+    ) || null;
+  }
+
+  async function saveBudgetPlan(payload) {
+    const year = parseInt(payload.year, 10) || 2026;
+    const unitScopeId = payload.unitScopeId || "ALL";
+    const id = payload.id || `budget_${year}_${unitScopeId}`;
+    const now = nowIso();
+
+    const idx = state.cache.budgetPlans.findIndex((b) => b.id === id);
+    const prev = idx >= 0 ? state.cache.budgetPlans[idx] : null;
+    const record = {
+      id,
+      year,
+      unitScopeId,
+      appendix1Adj: payload.appendix1Adj !== undefined ? payload.appendix1Adj : (prev ? prev.appendix1Adj : {}),
+      appendix1Notes: payload.appendix1Notes !== undefined ? payload.appendix1Notes : (prev ? prev.appendix1Notes : {}),
+      specialRows: payload.specialRows !== undefined ? payload.specialRows : (prev ? prev.specialRows : []),
+      appendix3Overrides: payload.appendix3Overrides !== undefined ? payload.appendix3Overrides : (prev ? prev.appendix3Overrides : {}),
+      createdAt: prev ? prev.createdAt : now,
+      updatedAt: now
+    };
+
+    if (idx >= 0) {
+      state.cache.budgetPlans[idx] = record;
+    } else {
+      state.cache.budgetPlans.push(record);
+    }
+
+    await idbPut("budgetPlans", record);
+    await saveMetaKey("lastUpdated", now);
+    return record;
+  }
+
+  // --- Dynamic Sync Engine (Phase 5) ---
+  async function syncOpenDistributionBatches(opts) {
+    const options = opts || {};
+    const unitMap = new Map(state.cache.units.map((u) => [u.id, u]));
+    const itemsMap = new Map(state.cache.items.map((i) => [i.id, i]));
+    const personnelMap = new Map(state.cache.personnel.map((p) => [p.id, p]));
+    let syncedCount = 0;
+
+    for (let i = 0; i < state.cache.distributionBatches.length; i++) {
+      const batch = state.cache.distributionBatches[i];
+      if (batch.status === "Đã chốt sổ") continue;
+      if (batch.autoSync === false) continue;
+      if (options.year && Number(batch.year) !== Number(options.year)) continue;
+
+      let changed = false;
+      const entries = Object.assign({}, batch.entries || {});
+      let pids = Array.isArray(batch.personnelIds) ? [...batch.personnelIds] : [];
+
+      // Remove deleted personnel
+      if (options.deletedPersonId) {
+        const before = pids.length;
+        pids = pids.filter((id) => id !== options.deletedPersonId);
+        if (pids.length !== before) changed = true;
+        if (entries[options.deletedPersonId]) {
+          delete entries[options.deletedPersonId];
+          changed = true;
+        }
+      } else {
+        const cleaned = pids.filter((id) => personnelMap.has(id));
+        if (cleaned.length !== pids.length) {
+          pids = cleaned;
+          changed = true;
+        }
+      }
+
+      // Check unit scope eligibility
+      let allowedUnits = null;
+      if (Array.isArray(batch.unitFilterIds) && batch.unitFilterIds.length > 0) {
+        allowedUnits = new Set();
+        batch.unitFilterIds.forEach((uid) => {
+          getDescendantUnitIds(uid).forEach((d) => allowedUnits.add(d));
+        });
+      }
+
+      // Add newly created or updated eligible person (for batches without explicit discharged-only lock)
+      if (batch.syncPersonnelList !== false) {
+        state.cache.personnel.forEach((p) => {
+          const inUnit = !allowedUnits || allowedUnits.has(p.unitId);
+          const eligibleStatus = batch.includeDischarged ? true : p.status !== "Ra quân/Xuất ngũ";
+          const alreadyIn = pids.includes(p.id);
+          if (inUnit && eligibleStatus && !alreadyIn && (options.addedPersonId === p.id || options.updatedPersonId === p.id || options.forceAll)) {
+            pids.push(p.id);
+            changed = true;
+          } else if (alreadyIn && (!inUnit || !eligibleStatus) && options.updatedPersonId === p.id) {
+            pids = pids.filter((id) => id !== p.id);
+            changed = true;
+          }
+        });
+      }
+
+      // Sync entitlement quantities for non-manual issue cells
+      if (global.QTRuleEngine && Array.isArray(batch.issueItemIds)) {
+        const issueIds = batch.issueItemIds;
+        pids.forEach((pid) => {
+          if (options.updatedPersonId && options.updatedPersonId !== pid && !options.year && !options.forceAll) {
+            return;
+          }
+          const p = personnelMap.get(pid);
+          if (!p) return;
+          const ev = global.QTRuleEngine.evaluatePersonnelEntitlement(p, batch.year, {
+            packages: state.cache.entitlementPackages || [],
+            overrides: state.cache.entitlementOverrides || [],
+            itemsMap,
+            unitMap,
+            getPriceFn: null
+          });
+          const prevEntry = entries[pid] || { issue: {}, recover: {}, note: "", manualIssue: {} };
+          const manualIssue = prevEntry.manualIssue || {};
+          const nextIssue = Object.assign({}, prevEntry.issue || {});
+
+          const evQtyMap = {};
+          ev.lines.forEach((l) => {
+            if (l.finalQty > 0) evQtyMap[l.itemId] = l.finalQty;
+          });
+
+          issueIds.forEach((iid) => {
+            if (manualIssue[iid]) return; // Giữ nguyên ô người dùng đã sửa tay
+            const targetVal = evQtyMap[iid] || 0;
+            if ((Number(nextIssue[iid]) || 0) !== targetVal) {
+              if (targetVal > 0) nextIssue[iid] = targetVal;
+              else delete nextIssue[iid];
+              changed = true;
+            }
+          });
+
+          entries[pid] = Object.assign({}, prevEntry, { issue: nextIssue });
+        });
+      }
+
+      if (changed || options.forceAll) {
+        batch.personnelIds = pids;
+        batch.entries = entries;
+        batch.updatedAt = nowIso();
+        await idbPut("distributionBatches", batch);
+        syncedCount++;
+      }
+    }
+    return syncedCount;
+  }
+
+  // --- CRUD: Snapshots (Phase 5) ---
+  function cloneDeep(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  async function createSnapshot(payload) {
+    const code = String(payload.code || "").trim().toUpperCase();
+    const name = String(payload.name || "").trim();
+    const periodType = String(payload.periodType || "Năm").trim();
+    const year = parseInt(payload.year, 10) || 2026;
+    const quarter = String(payload.quarter || "Cả năm").trim();
+    const unitScopeId = payload.unitScopeId || "ALL";
+    const batchId = payload.batchId || null;
+    const lockBatch = payload.lockBatch !== false;
+    const actor = String(payload.actor || "Trợ lý Quân nhu").trim();
+    const note = String(payload.note || "").trim();
+
+    if (!code) throw new Error("Mã kỳ chốt / Snapshot không được để trống.");
+    if (!name) throw new Error("Tên kỳ chốt / Snapshot không được để trống.");
+    const dup = state.cache.snapshots.find((s) => s.code.toUpperCase() === code);
+    if (dup) throw new Error(`Mã Snapshot "${code}" đã tồn tại (${dup.name}).`);
+
+    const now = nowIso();
+    const batchObj = batchId ? state.cache.distributionBatches.find((b) => b.id === batchId) : null;
+    if (batchObj && lockBatch && batchObj.status !== "Đã chốt sổ") {
+      batchObj.status = "Đã chốt sổ";
+      batchObj.updatedAt = now;
+      await idbPut("distributionBatches", batchObj);
+    }
+
+    const planObj = getBudgetPlan(year, unitScopeId) || {
+      id: `budget_${year}_${unitScopeId}`,
+      year,
+      unitScopeId,
+      appendix1Adj: {},
+      appendix1Notes: {},
+      specialRows: [],
+      appendix3Overrides: {}
+    };
+
+    const frozenData = {
+      units: cloneDeep(state.cache.units),
+      personnel: cloneDeep(state.cache.personnel),
+      items: cloneDeep(state.cache.items),
+      itemPrices: cloneDeep(state.cache.itemPrices),
+      entitlementPackages: cloneDeep(state.cache.entitlementPackages),
+      entitlementOverrides: cloneDeep(state.cache.entitlementOverrides),
+      distributionBatch: batchObj ? cloneDeep(batchObj) : null,
+      budgetPlan: cloneDeep(planObj)
+    };
+
+    const computed = {
+      appendix1: global.QTUIBudget
+        ? global.QTUIBudget.computeAppendix1Model(frozenData, year, unitScopeId, true, frozenData.budgetPlan)
+        : null,
+      appendix3: global.QTUIBudget
+        ? global.QTUIBudget.computeAppendix3Model(
+            frozenData,
+            year,
+            unitScopeId,
+            true,
+            { rowMode: "grouped", classification: "ALL", targetGroup: "ALL", gender: "ALL", sizeView: "all", includeDischarged: false, search: "" },
+            frozenData.budgetPlan
+          )
+        : null
+    };
+
+    // Strip heavy matched arrays inside computed.appendix1 if needed? Keeping small references is fine for <1000 personnel, or clean matched to IDs
+    if (computed.appendix1) {
+      const stripMatched = (rows) => (rows || []).map((r) => Object.assign({}, r, { matched: (r.matched || []).map((p) => p.id) }));
+      computed.appendix1.section1.rows = stripMatched(computed.appendix1.section1.rows);
+      computed.appendix1.detailRows = stripMatched(computed.appendix1.detailRows);
+      computed.appendix1.increase.rows = stripMatched(computed.appendix1.increase.rows);
+      computed.appendix1.decrease.rows = stripMatched(computed.appendix1.decrease.rows);
+    }
+    if (computed.appendix3) {
+      computed.appendix3.rows = computed.appendix3.rows.map((r) =>
+        Object.assign({}, r, { personSet: Array.from(r.personSet || []) })
+      );
+    }
+
+    const record = {
+      id: uid("snap"),
+      code,
+      name,
+      periodType,
+      year,
+      quarter,
+      unitScopeId,
+      batchId,
+      actor,
+      note,
+      frozenData,
+      computed,
+      createdAt: now
+    };
+
+    state.cache.snapshots.push(record);
+    await idbPut("snapshots", record);
+    await saveMetaKey("lastUpdated", now);
+    return record;
+  }
+
+  async function deleteSnapshot(id) {
+    state.cache.snapshots = state.cache.snapshots.filter((s) => s.id !== id);
+    await idbDelete("snapshots", id);
+    await saveMetaKey("lastUpdated", nowIso());
+  }
+
   // --- Export / Import JSON ---
   function exportJsonPayload() {
     return {
@@ -951,7 +1262,9 @@
       entitlementPackages: state.cache.entitlementPackages,
       entitlementOverrides: state.cache.entitlementOverrides,
       entitlementHistory: state.cache.entitlementHistory,
-      distributionBatches: state.cache.distributionBatches
+      distributionBatches: state.cache.distributionBatches,
+      budgetPlans: state.cache.budgetPlans,
+      snapshots: state.cache.snapshots
     };
   }
 
@@ -968,6 +1281,8 @@
     const entitlementOverrides = Array.isArray(data.entitlementOverrides) ? data.entitlementOverrides : [];
     const entitlementHistory = Array.isArray(data.entitlementHistory) ? data.entitlementHistory : [];
     const distributionBatches = Array.isArray(data.distributionBatches) ? data.distributionBatches : [];
+    const budgetPlans = Array.isArray(data.budgetPlans) ? data.budgetPlans : [];
+    const snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
 
     if (mode === "replace") {
       state.cache.units = data.units;
@@ -978,12 +1293,16 @@
       state.cache.entitlementOverrides = entitlementOverrides;
       state.cache.entitlementHistory = entitlementHistory;
       state.cache.distributionBatches = distributionBatches;
+      state.cache.budgetPlans = budgetPlans;
+      state.cache.snapshots = snapshots;
       if (data.meta && Array.isArray(data.meta.customSizeFields)) {
         state.cache.meta.customSizeFields = data.meta.customSizeFields;
       }
       state.cache.meta.seedInitialized = true;
       state.cache.meta.phase2SeedInitialized = true;
       state.cache.meta.phase3SeedInitialized = true;
+      state.cache.meta.phase4SeedInitialized = true;
+      state.cache.meta.phase5SeedInitialized = true;
       await syncAllToStorage();
       return {
         units: state.cache.units.length,
@@ -991,7 +1310,9 @@
         items: state.cache.items.length,
         itemPrices: state.cache.itemPrices.length,
         entitlementPackages: state.cache.entitlementPackages.length,
-        distributionBatches: state.cache.distributionBatches.length
+        distributionBatches: state.cache.distributionBatches.length,
+        budgetPlans: state.cache.budgetPlans.length,
+        snapshots: state.cache.snapshots.length
       };
     }
 
@@ -1025,6 +1346,8 @@
     const rOvrs = mergeByIdOrCode(state.cache.entitlementOverrides, entitlementOverrides, null);
     const rHist = mergeByIdOrCode(state.cache.entitlementHistory, entitlementHistory, null);
     const rBatches = mergeByIdOrCode(state.cache.distributionBatches, distributionBatches, "code");
+    const rBudgets = mergeByIdOrCode(state.cache.budgetPlans, budgetPlans, null);
+    const rSnaps = mergeByIdOrCode(state.cache.snapshots, snapshots, "code");
 
     if (data.meta && Array.isArray(data.meta.customSizeFields)) {
       const existingIds = new Set(state.cache.meta.customSizeFields.map((f) => f.id));
@@ -1045,7 +1368,9 @@
       entitlementPackages: rPkgs,
       entitlementOverrides: rOvrs,
       entitlementHistory: rHist,
-      distributionBatches: rBatches
+      distributionBatches: rBatches,
+      budgetPlans: rBudgets,
+      snapshots: rSnaps
     };
   }
 
@@ -1078,6 +1403,11 @@
     resetPersonnelOverride,
     saveDistributionBatch,
     deleteDistributionBatch,
+    syncOpenDistributionBatches,
+    getBudgetPlan,
+    saveBudgetPlan,
+    createSnapshot,
+    deleteSnapshot,
     saveMetaKey,
     syncAllToStorage,
     exportJsonPayload,
