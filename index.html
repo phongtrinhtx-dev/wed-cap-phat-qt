@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Theo dõi Quân trang - Danh mục gốc &amp; Tiêu chuẩn năm</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-emblem" aria-hidden="true">★</div>
+        <div>
+          <div class="brand-title">Quản Lý Quân Trang</div>
+          <div class="brand-subtitle">Giai đoạn 1 &amp; 2 · Danh mục &amp; Tiêu chuẩn</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Điều hướng chính">
+        <button class="nav-item active" data-tab="overview">
+          <span class="nav-icon">📊</span>
+          <span>Tổng quan &amp; CSDL</span>
+        </button>
+        <button class="nav-item" data-tab="units">
+          <span class="nav-icon">🏛️</span>
+          <span>Đơn vị</span>
+          <span class="nav-badge" id="nav-count-units">0</span>
+        </button>
+        <button class="nav-item" data-tab="personnel">
+          <span class="nav-icon">🎖️</span>
+          <span>Quân nhân</span>
+          <span class="nav-badge" id="nav-count-personnel">0</span>
+        </button>
+        <button class="nav-item" data-tab="items">
+          <span class="nav-icon">🧥</span>
+          <span>Mặt hàng &amp; Giá</span>
+          <span class="nav-badge" id="nav-count-items">0</span>
+        </button>
+        <button class="nav-item" data-tab="entitlements">
+          <span class="nav-icon">📋</span>
+          <span>Tiêu chuẩn năm</span>
+          <span class="nav-badge" id="nav-count-packages">0</span>
+        </button>
+        <button class="nav-item" data-tab="distribution">
+          <span class="nav-icon">📦</span>
+          <span>Cấp phát &amp; Thu hồi</span>
+          <span class="nav-badge" id="nav-count-batches">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="storage-indicator" id="storage-indicator">
+          <span class="dot"></span>
+          <span id="storage-status-text">Đang khởi tạo CSDL...</span>
+        </div>
+        <div class="sidebar-version">Cơ sở dữ liệu nội bộ · v3.0</div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn-icon mobile-menu-btn" id="mobile-menu-btn" title="Mở menu">☰</button>
+          <div>
+            <h1 class="page-title" id="page-title">Tổng quan &amp; Cấu trúc CSDL</h1>
+            <p class="page-subtitle" id="page-subtitle">Quản lý lưu trữ bền vững, sao lưu và đồng bộ danh mục gốc</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-outline" id="btn-top-import" title="Nhập dữ liệu từ JSON hoặc Excel/CSV">
+            📥 Nhập dữ liệu
+          </button>
+          <button class="btn btn-outline" id="btn-top-export-json" title="Xuất toàn bộ cơ sở dữ liệu ra JSON">
+            💾 Xuất JSON
+          </button>
+          <button class="btn btn-primary" id="btn-top-export-excel" title="Xuất nhiều sheet ra file Excel (.xlsx)">
+            📊 Xuất Excel (.xlsx)
+          </button>
+        </div>
+      </header>
+
+      <main class="content-body">
+        <!-- Tab 1: Overview & DB -->
+        <section class="tab-panel active" id="tab-overview"></section>
+
+        <!-- Tab 2: Units -->
+        <section class="tab-panel" id="tab-units"></section>
+
+        <!-- Tab 3: Personnel -->
+        <section class="tab-panel" id="tab-personnel"></section>
+
+        <!-- Tab 4: Items & Pricing -->
+        <section class="tab-panel" id="tab-items"></section>
+
+        <!-- Tab 5: Entitlements (Phase 2) -->
+        <section class="tab-panel" id="tab-entitlements"></section>
+
+        <!-- Tab 6: Distribution & Recovery (Phase 3) -->
+        <section class="tab-panel" id="tab-distribution"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Reusable Modal -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal-dialog" id="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="modal-title">Tiêu đề</h2>
+        <button class="btn-icon modal-close" id="modal-close" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Hidden file input for Import -->
+  <input type="file" id="global-import-file" accept=".json,.xlsx,.csv" hidden />
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <!-- Scripts (classic order for file:// and http:// compatibility) -->
+  <script src="js/constants.js"></script>
+  <script src="js/rule-engine.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/seed.js"></script>
+  <script src="js/excel.js"></script>
+  <script src="js/ui-overview.js"></script>
+  <script src="js/ui-units.js"></script>
+  <script src="js/ui-personnel.js"></script>
+  <script src="js/ui-items.js"></script>
+  <script src="js/ui-entitlements.js"></script>
+  <script src="js/ui-distribution.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

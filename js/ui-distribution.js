@@ -1,0 +1,738 @@
+(function (global) {
+  "use strict";
+
+  const C = global.QTConstants;
+
+  const UNIFORM_COLS = ["3a", "3b", "3c", "4a", "4b", "4c", "5a", "5b", "5c", "3", "4", "5", "6", "7", "Đo may"];
+  const SHOE_COLS = C.SHOE_SIZES; // 35..44
+  const HAT_COLS = C.HAT_SIZES;   // 54..59
+
+  const viewState = {
+    selectedBatchId: null
+  };
+
+  function esc(str) {
+    return global.QTApp.escapeHtml(str);
+  }
+
+  function getSortedBatchPersonnel(batch, snap) {
+    const unitMap = new Map(snap.units.map((u) => [u.id, u]));
+    const allowedIds = new Set(batch.personnelIds || []);
+    return snap.personnel
+      .filter((p) => allowedIds.has(p.id))
+      .sort((a, b) => {
+        const ua = unitMap.get(a.unitId);
+        const ub = unitMap.get(b.unitId);
+        const sa = ua ? (Number(ua.sortOrder) || 0) : 9999;
+        const sb = ub ? (Number(ub.sortOrder) || 0) : 9999;
+        if (sa !== sb) return sa - sb;
+        return String(a.fullName).localeCompare(String(b.fullName), "vi");
+      });
+  }
+
+  function buildSheetModel(batch, snap) {
+    const unitMap = new Map(snap.units.map((u) => [u.id, u]));
+    const itemsMap = new Map(snap.items.map((i) => [i.id, i]));
+    const people = getSortedBatchPersonnel(batch, snap);
+
+    const issueItems = (batch.issueItemIds || []).map((id) => itemsMap.get(id)).filter(Boolean);
+    const recoverItems = (batch.recoverItemIds || []).map((id) => itemsMap.get(id)).filter(Boolean);
+    const entries = batch.entries || {};
+
+    const unitCounts = new Map();
+    people.forEach((p) => unitCounts.set(p.unitId, (unitCounts.get(p.unitId) || 0) + 1));
+
+    const rowsPerPage = Number(batch.rowsPerPage) || 0;
+    const renderRows = [];
+
+    const zeroMap = (items) => {
+      const m = {};
+      items.forEach((it) => { m[it.id] = 0; });
+      return m;
+    };
+
+    let pageNum = 1;
+    let pageRowCount = 0;
+    let lastUnitId = null;
+    let pageIssue = zeroMap(issueItems);
+    let pageRecover = zeroMap(recoverItems);
+    let totalIssue = zeroMap(issueItems);
+    let totalRecover = zeroMap(recoverItems);
+
+    people.forEach((p, idx) => {
+      if (rowsPerPage > 0 && pageRowCount >= rowsPerPage) {
+        renderRows.push({
+          kind: "page-subtotal",
+          label: `Cộng trang ${pageNum}`,
+          issue: Object.assign({}, pageIssue),
+          recover: Object.assign({}, pageRecover)
+        });
+        renderRows.push({
+          kind: "carry-forward",
+          label: `Mang sang trang ${pageNum + 1}`,
+          issue: Object.assign({}, totalIssue),
+          recover: Object.assign({}, totalRecover)
+        });
+        pageNum++;
+        pageRowCount = 0;
+        pageIssue = zeroMap(issueItems);
+        pageRecover = zeroMap(recoverItems);
+        renderRows.push({
+          kind: "brought-forward",
+          label: `Từ trang ${pageNum - 1} chuyển sang`,
+          issue: Object.assign({}, totalIssue),
+          recover: Object.assign({}, totalRecover)
+        });
+        // Re-show unit header on new page
+        lastUnitId = null;
+      }
+
+      if (p.unitId !== lastUnitId) {
+        lastUnitId = p.unitId;
+        const u = unitMap.get(p.unitId);
+        renderRows.push({
+          kind: "unit-header",
+          unit: u,
+          count: unitCounts.get(p.unitId) || 0
+        });
+      }
+
+      const pEntry = entries[p.id] || { issue: {}, recover: {}, note: "" };
+      const pIssue = pEntry.issue || {};
+      const pRecover = pEntry.recover || {};
+
+      issueItems.forEach((it) => {
+        const q = Number(pIssue[it.id]) || 0;
+        pageIssue[it.id] += q;
+        totalIssue[it.id] += q;
+      });
+      recoverItems.forEach((it) => {
+        const q = Number(pRecover[it.id]) || 0;
+        pageRecover[it.id] += q;
+        totalRecover[it.id] += q;
+      });
+
+      renderRows.push({
+        kind: "person",
+        tt: idx + 1,
+        person: p,
+        issue: pIssue,
+        recover: pRecover,
+        note: pEntry.note || ""
+      });
+      pageRowCount++;
+    });
+
+    if (people.length > 0) {
+      if (rowsPerPage > 0 && pageNum > 1) {
+        renderRows.push({
+          kind: "page-subtotal",
+          label: `Cộng trang ${pageNum}`,
+          issue: Object.assign({}, pageIssue),
+          recover: Object.assign({}, pageRecover)
+        });
+      }
+      renderRows.push({
+        kind: "grand-total",
+        label: "TỔNG CỘNG",
+        issue: Object.assign({}, totalIssue),
+        recover: Object.assign({}, totalRecover)
+      });
+    }
+
+    // Build Size Summary (Bảng TỔNG HỢP CỠ SỐ) from actual issued quantities
+    const sizeGroups = [
+      { key: "Quân phục", label: "Q.Phục", rows: [] },
+      { key: "Giày dép", label: "Giày", rows: [] },
+      { key: "Mũ", label: "Mũ", rows: [] }
+    ];
+    const noSizeSummary = [];
+
+    issueItems.forEach((it) => {
+      const counts = {};
+      let rowTotal = 0;
+
+      people.forEach((p) => {
+        const q = Number((entries[p.id] && entries[p.id].issue && entries[p.id].issue[it.id]) || 0);
+        if (q <= 0) return;
+        rowTotal += q;
+
+        let sz = "";
+        if (it.sizeGroup === "Quân phục") sz = p.uniformSize || "4b";
+        else if (it.sizeGroup === "Giày dép") sz = String(p.shoeSize || "40");
+        else if (it.sizeGroup === "Mũ") sz = String(p.hatSize || "56");
+
+        if (sz) counts[sz] = (counts[sz] || 0) + q;
+      });
+
+      if (it.sizeGroup === "Không cỡ số") {
+        noSizeSummary.push({ item: it, total: rowTotal });
+      } else {
+        const grp = sizeGroups.find((g) => g.key === it.sizeGroup);
+        if (grp) grp.rows.push({ item: it, counts, total: rowTotal });
+      }
+    });
+
+    return {
+      people,
+      issueItems,
+      recoverItems,
+      renderRows,
+      totalIssue,
+      totalRecover,
+      sizeGroups,
+      noSizeSummary,
+      totalPages: pageNum
+    };
+  }
+
+  function render() {
+    const container = document.getElementById("tab-distribution");
+    if (!container) return;
+
+    const snap = global.QTDB.getSnapshot();
+    const batches = (snap.distributionBatches || [])
+      .slice()
+      .sort((a, b) => String(b.batchDate || "").localeCompare(String(a.batchDate || "")) || a.code.localeCompare(b.code));
+
+    if (!viewState.selectedBatchId || !batches.some((b) => b.id === viewState.selectedBatchId)) {
+      viewState.selectedBatchId = batches.length > 0 ? batches[0].id : null;
+    }
+
+    const activeBatch = batches.find((b) => b.id === viewState.selectedBatchId) || null;
+    const batchOpts = batches
+      .map((b) => `<option value="${esc(b.id)}" ${activeBatch && activeBatch.id === b.id ? "selected" : ""}>[${esc(b.code)}] ${esc(b.name)} (${b.batchDate})</option>`)
+      .join("");
+
+    if (!activeBatch) {
+      container.innerHTML = `
+        <div class="toolbar no-print">
+          <div class="toolbar-row">
+            <strong>Chưa có đợt cấp phát / thu hồi nào</strong>
+            <button class="btn btn-primary" id="btn-new-batch">+ Tạo Đợt Cấp phát / Thu hồi</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="empty-state">Hãy nhấn "+ Tạo Đợt Cấp phát / Thu hồi" để lập danh sách cấp phát và thu hồi quân trang.</div>
+        </div>
+      `;
+      document.getElementById("btn-new-batch").addEventListener("click", () => openBatchConfigModal(null));
+      return;
+    }
+
+    const model = buildSheetModel(activeBatch, snap);
+    const totalItemCols = model.issueItems.length + model.recoverItems.length;
+    const fullColspan = 9 + totalItemCols; // TT, Name, Year, Rank, 3 sizes, items..., Sign, Note
+
+    const issueHeadersHtml = model.issueItems.map((it) => `
+      <th class="col-item col-issue" title="${esc(it.code)} - ${esc(it.name)} (${esc(it.unitOfMeasure)})">
+        <div class="th-item-name">${esc(it.name)}</div>
+        <div class="th-item-uom">(${esc(it.unitOfMeasure)})</div>
+      </th>
+    `).join("");
+
+    const recoverHeadersHtml = model.recoverItems.map((it, idx) => `
+      <th class="col-item col-recover ${idx === 0 ? "col-recover-start" : ""}" title="THU HỒI: ${esc(it.code)} - ${esc(it.name)}">
+        <div class="th-item-name">${esc(it.name)}</div>
+        <div class="th-item-uom">(${esc(it.unitOfMeasure)})</div>
+      </th>
+    `).join("");
+
+    const renderSummaryCells = (issueMap, recoverMap) => {
+      const iCells = model.issueItems.map((it) => `<td class="text-right"><strong>${issueMap[it.id] || 0}</strong></td>`).join("");
+      const rCells = model.recoverItems.map((it, idx) => `<td class="text-right ${idx === 0 ? "col-recover-start" : ""}"><strong>${recoverMap[it.id] || 0}</strong></td>`).join("");
+      return iCells + rCells;
+    };
+
+    const bodyRowsHtml = model.renderRows.map((row) => {
+      if (row.kind === "unit-header") {
+        const u = row.unit;
+        return `
+          <tr class="dist-unit-row">
+            <td colspan="${fullColspan}">
+              🏛️ <strong>${u ? esc(u.name) : "Đơn vị khác"}</strong>
+              <span class="hint-text">(${u ? esc(u.code) : ""} · Thứ tự #${u ? u.sortOrder : "?"} · ${row.count} quân nhân)</span>
+            </td>
+          </tr>
+        `;
+      }
+      if (row.kind === "page-subtotal" || row.kind === "carry-forward" || row.kind === "brought-forward" || row.kind === "grand-total") {
+        const cls = row.kind === "grand-total"
+          ? "dist-grand-row"
+          : (row.kind === "carry-forward" ? "dist-carry-row" : "dist-subtotal-row");
+        return `
+          <tr class="${cls}">
+            <td colspan="7" class="text-right"><strong>${esc(row.label)}</strong></td>
+            ${renderSummaryCells(row.issue, row.recover)}
+            <td></td>
+            <td></td>
+          </tr>
+        `;
+      }
+
+      const p = row.person;
+      const issueCells = model.issueItems.map((it) => {
+        const val = Number(row.issue[it.id]) || 0;
+        return `
+          <td class="col-cell-input">
+            <input type="number" min="0" step="1" class="cell-num-input ${val > 0 ? "nonzero" : ""}"
+              data-pid="${esc(p.id)}" data-side="issue" data-iid="${esc(it.id)}"
+              value="${val === 0 ? "" : val}" placeholder="0" aria-label="${esc(p.fullName)} - ${esc(it.name)}" />
+          </td>
+        `;
+      }).join("");
+
+      const recoverCells = model.recoverItems.map((it, idx) => {
+        const val = Number(row.recover[it.id]) || 0;
+        return `
+          <td class="col-cell-input ${idx === 0 ? "col-recover-start" : ""}">
+            <input type="number" min="0" step="1" class="cell-num-input recover ${val > 0 ? "nonzero" : ""}"
+              data-pid="${esc(p.id)}" data-side="recover" data-iid="${esc(it.id)}"
+              value="${val === 0 ? "" : val}" placeholder="0" aria-label="Thu hồi ${esc(p.fullName)} - ${esc(it.name)}" />
+          </td>
+        `;
+      }).join("");
+
+      return `
+        <tr>
+          <td class="text-center">${row.tt}</td>
+          <td class="col-name"><strong>${esc(p.fullName)}</strong></td>
+          <td class="text-center">${p.enlistYear}</td>
+          <td class="text-center">${esc(p.rank)}</td>
+          <td class="text-center">${esc(p.uniformSize || "")}</td>
+          <td class="text-center">${esc(p.shoeSize || "")}</td>
+          <td class="text-center">${esc(p.hatSize || "")}</td>
+          ${issueCells}
+          ${recoverCells}
+          <td class="col-sign"></td>
+          <td class="col-note">
+            <input type="text" class="cell-text-input" data-pid="${esc(p.id)}" data-side="note" value="${esc(row.note)}" placeholder="Ghi chú..." />
+          </td>
+        </tr>
+      `;
+    }).join("");
+
+    // Size summary table columns: 15 uniform + 10 shoe + 6 hat = 31 size columns + Group + Item Name + Cộng
+    const allSizeCols = [...UNIFORM_COLS, ...SHOE_COLS, ...HAT_COLS];
+    const sizeSummaryRowsHtml = [];
+
+    model.sizeGroups.forEach((grp) => {
+      if (grp.rows.length === 0) return;
+      grp.rows.forEach((r, idx) => {
+        const cells = allSizeCols.map((sz) => {
+          const v = r.counts[sz] || 0;
+          return `<td class="text-center ${v > 0 ? "sz-nonzero" : "sz-zero"}">${v > 0 ? v : ""}</td>`;
+        }).join("");
+        sizeSummaryRowsHtml.push(`
+          <tr>
+            ${idx === 0 ? `<td rowspan="${grp.rows.length}" class="sz-group-cell"><strong>${esc(grp.label)}</strong></td>` : ""}
+            <td class="sz-item-name">${esc(r.item.name)} <span class="hint-text">(${esc(r.item.unitOfMeasure)})</span></td>
+            ${cells}
+            <td class="text-right"><strong>${r.total}</strong></td>
+          </tr>
+        `);
+      });
+    });
+
+    const noSizeHtml = model.noSizeSummary.length > 0
+      ? `
+        <div class="no-size-summary">
+          <strong>Mặt hàng dùng chung (không phân cỡ số):</strong>
+          ${model.noSizeSummary.map((x) => `<span class="badge badge-neutral" style="margin:2px 4px;">${esc(x.item.name)}: <strong>${x.total}</strong> ${esc(x.item.unitOfMeasure)}</span>`).join("")}
+        </div>
+      `
+      : "";
+
+    container.innerHTML = `
+      <div class="toolbar no-print">
+        <div class="toolbar-row">
+          <div class="filter-group">
+            <label for="dist-batch-select" style="font-weight:600;">Đợt Cấp phát / Thu hồi:</label>
+            <select id="dist-batch-select" class="select" style="min-width:290px;">${batchOpts}</select>
+            <label for="dist-rows-page" style="font-size:12.5px;color:var(--text-secondary);">Ngắt trang:</label>
+            <select id="dist-rows-page" class="select">
+              <option value="0" ${Number(activeBatch.rowsPerPage) === 0 ? "selected" : ""}>Không ngắt trang</option>
+              <option value="8" ${Number(activeBatch.rowsPerPage) === 8 ? "selected" : ""}>8 dòng / trang</option>
+              <option value="15" ${Number(activeBatch.rowsPerPage) === 15 ? "selected" : ""}>15 dòng / trang</option>
+              <option value="20" ${Number(activeBatch.rowsPerPage) === 20 ? "selected" : ""}>20 dòng / trang</option>
+              <option value="25" ${Number(activeBatch.rowsPerPage) === 25 ? "selected" : ""}>25 dòng / trang</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-outline btn-sm" id="btn-autofill-entitlements" title="Tự động điền lại cột Cấp phát theo Tiêu chuẩn năm (Bước 2)">🔄 Điền từ Tiêu chuẩn</button>
+            <button class="btn btn-outline btn-sm" id="btn-edit-batch">⚙️ Cấu hình đợt</button>
+            <button class="btn btn-outline btn-sm" id="btn-new-batch">+ Tạo đợt mới</button>
+            <button class="btn btn-soft-danger btn-sm" id="btn-del-batch">Xóa đợt</button>
+            <button class="btn btn-outline btn-sm" id="btn-export-batch-xlsx">📊 Xuất Excel đợt</button>
+            <button class="btn btn-primary btn-sm" id="btn-print-sheet">🖨️ In biểu mẫu (A4)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="print-sheet">
+        <div class="sheet-header-block">
+          <div class="sheet-header-left">
+            <div><strong>ĐƠN VỊ: TRUNG ĐOÀN 101</strong></div>
+            <div>BAN HẬU CẦN - KỸ THUẬT / QUÂN NHU</div>
+          </div>
+          <div class="sheet-header-center">
+            <h2>${esc(activeBatch.name.toUpperCase())}</h2>
+            <div class="sheet-meta">
+              Mã đợt: <strong>${esc(activeBatch.code)}</strong> · Năm: <strong>${activeBatch.year}</strong> · Ngày lập: <strong>${esc(activeBatch.batchDate)}</strong> · Quân số: <strong>${model.people.length}</strong> (${model.issueItems.length} cột cấp phát / ${model.recoverItems.length} cột thu hồi)
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:18px;">
+          <div class="table-wrap">
+            <table class="dist-table" id="dist-main-table">
+              <thead>
+                <tr>
+                  <th rowspan="3" class="text-center">TT</th>
+                  <th rowspan="3">HỌ VÀ TÊN</th>
+                  <th rowspan="3" class="text-center">Nhập<br/>ngũ</th>
+                  <th rowspan="3" class="text-center">Cấp<br/>bậc</th>
+                  <th colspan="3" rowspan="2" class="text-center">CỠ SỐ</th>
+                  ${totalItemCols > 0 ? `<th colspan="${totalItemCols}" class="text-center">MẶT HÀNG CẤP PHÁT, THU HỒI</th>` : ""}
+                  <th rowspan="3" class="text-center col-sign-th">Ký nhận</th>
+                  <th rowspan="3" class="col-note-th">Ghi chú</th>
+                </tr>
+                <tr>
+                  ${model.issueItems.length > 0 ? `<th colspan="${model.issueItems.length}" class="text-center th-group-issue">CẤP PHÁT</th>` : ""}
+                  ${model.recoverItems.length > 0 ? `<th colspan="${model.recoverItems.length}" class="text-center th-group-recover col-recover-start">THU HỒI</th>` : ""}
+                </tr>
+                <tr>
+                  <th class="text-center th-sub">Quân<br/>phục</th>
+                  <th class="text-center th-sub">Giày,<br/>dép</th>
+                  <th class="text-center th-sub">Mũ</th>
+                  ${issueHeadersHtml}
+                  ${recoverHeadersHtml}
+                </tr>
+              </thead>
+              <tbody>
+                ${bodyRowsHtml || `<tr><td colspan="${fullColspan}" class="empty-state">Chưa có quân nhân nào trong đợt này.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">BẢNG TỔNG HỢP CỠ SỐ QUÂN TRANG THỰC CẤP</h3>
+            <span class="hint-text">Tự động cộng dồn theo số lượng thực cấp và cỡ số của từng quân nhân</span>
+          </div>
+          <div class="table-wrap">
+            <table class="size-summary-table" id="dist-size-summary">
+              <thead>
+                <tr>
+                  <th rowspan="2">Nhóm</th>
+                  <th rowspan="2">Tên quân trang</th>
+                  <th colspan="${UNIFORM_COLS.length}" class="text-center">Cỡ Quân phục</th>
+                  <th colspan="${SHOE_COLS.length}" class="text-center">Cỡ Giày, dép</th>
+                  <th colspan="${HAT_COLS.length}" class="text-center">Cỡ Mũ</th>
+                  <th rowspan="2" class="text-right">Cộng</th>
+                </tr>
+                <tr>
+                  ${UNIFORM_COLS.map((s) => `<th class="text-center th-sz">${esc(s)}</th>`).join("")}
+                  ${SHOE_COLS.map((s) => `<th class="text-center th-sz">${esc(s)}</th>`).join("")}
+                  ${HAT_COLS.map((s) => `<th class="text-center th-sz">${esc(s)}</th>`).join("")}
+                </tr>
+              </thead>
+              <tbody>
+                ${sizeSummaryRowsHtml.join("") || `<tr><td colspan="${allSizeCols.length + 3}" class="empty-state">Chưa có mặt hàng phân cỡ số trong phần Cấp phát.</td></tr>`}
+              </tbody>
+            </table>
+          </div>
+          ${noSizeHtml}
+        </div>
+
+        <div class="print-signatures">
+          <div>
+            <div><strong>NGƯỜI LẬP BIỂU</strong></div>
+            <div class="sig-note">(Ký, ghi rõ họ tên)</div>
+          </div>
+          <div>
+            <div><strong>TRƯỞNG BAN QUÂN NHU</strong></div>
+            <div class="sig-note">(Ký, ghi rõ họ tên)</div>
+          </div>
+          <div>
+            <div><strong>THỦ TRƯỞNG ĐƠN VỊ</strong></div>
+            <div class="sig-note">(Ký, đóng dấu)</div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Wire toolbar events
+    document.getElementById("dist-batch-select").addEventListener("change", (e) => {
+      viewState.selectedBatchId = e.target.value;
+      render();
+    });
+
+    document.getElementById("dist-rows-page").addEventListener("change", async (e) => {
+      activeBatch.rowsPerPage = Number(e.target.value);
+      await global.QTDB.saveDistributionBatch(activeBatch);
+      render();
+    });
+
+    document.getElementById("btn-new-batch").addEventListener("click", () => openBatchConfigModal(null));
+    document.getElementById("btn-edit-batch").addEventListener("click", () => openBatchConfigModal(activeBatch));
+    document.getElementById("btn-print-sheet").addEventListener("click", () => global.print());
+    document.getElementById("btn-export-batch-xlsx").addEventListener("click", () => {
+      const blob = global.QTExcel.exportDistributionBatchToExcel(activeBatch, model);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${activeBatch.code.toLowerCase()}-${activeBatch.batchDate}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      global.QTApp.toast(`Đã xuất Excel biểu mẫu ${activeBatch.code}.`);
+    });
+
+    document.getElementById("btn-del-batch").addEventListener("click", async () => {
+      const ok = await global.QTApp.confirmDialog(
+        "Xóa đợt cấp phát / thu hồi?",
+        `Bạn chắc chắn muốn xóa đợt "${activeBatch.code} - ${activeBatch.name}"?`,
+        true
+      );
+      if (!ok) return;
+      await global.QTDB.deleteDistributionBatch(activeBatch.id);
+      viewState.selectedBatchId = null;
+      global.QTApp.refreshAll();
+      global.QTApp.toast(`Đã xóa đợt ${activeBatch.code}.`);
+    });
+
+    document.getElementById("btn-autofill-entitlements").addEventListener("click", async () => {
+      const ok = await global.QTApp.confirmDialog(
+        "Điền lại định mức từ Tiêu chuẩn năm?",
+        `Các ô số lượng Cấp phát của đợt "${activeBatch.code}" sẽ được điền lại theo quy tắc & ngoại lệ của Năm ${activeBatch.year} (phần Thu hồi và Ghi chú được giữ nguyên).`
+      );
+      if (!ok) return;
+      autoFillBatchFromEntitlements(activeBatch, snap);
+      await global.QTDB.saveDistributionBatch(activeBatch);
+      render();
+      global.QTApp.toast("Đã tự động điền định mức từ Tiêu chuẩn năm.");
+    });
+
+    // Live spreadsheet cell edits (commit on change/blur or debounced input without breaking focus)
+    const tableEl = document.getElementById("dist-main-table");
+    let saveTimer = null;
+
+    const persistCell = (inputEl) => {
+      const pid = inputEl.dataset.pid;
+      const side = inputEl.dataset.side;
+      const iid = inputEl.dataset.iid;
+      if (!activeBatch.entries[pid]) {
+        activeBatch.entries[pid] = { issue: {}, recover: {}, note: "" };
+      }
+      if (side === "note") {
+        activeBatch.entries[pid].note = inputEl.value;
+      } else {
+        const val = Math.max(0, parseInt(inputEl.value, 10) || 0);
+        if (!activeBatch.entries[pid][side]) activeBatch.entries[pid][side] = {};
+        activeBatch.entries[pid][side][iid] = val;
+        inputEl.classList.toggle("nonzero", val > 0);
+      }
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(async () => {
+        await global.QTDB.saveDistributionBatch(activeBatch);
+      }, 250);
+    };
+
+    tableEl.querySelectorAll(".cell-num-input").forEach((inp) => {
+      inp.addEventListener("input", () => persistCell(inp));
+      inp.addEventListener("change", async () => {
+        clearTimeout(saveTimer);
+        persistCell(inp);
+        await global.QTDB.saveDistributionBatch(activeBatch);
+        // Re-render summaries when user finishes editing cell
+        const focusMeta = { pid: inp.dataset.pid, side: inp.dataset.side, iid: inp.dataset.iid };
+        render();
+        const nextFocus = document.querySelector(
+          `.cell-num-input[data-pid="${focusMeta.pid}"][data-side="${focusMeta.side}"][data-iid="${focusMeta.iid}"]`
+        );
+        if (nextFocus) nextFocus.focus();
+      });
+    });
+
+    tableEl.querySelectorAll(".cell-text-input").forEach((inp) => {
+      inp.addEventListener("input", () => persistCell(inp));
+      inp.addEventListener("change", async () => {
+        clearTimeout(saveTimer);
+        persistCell(inp);
+        await global.QTDB.saveDistributionBatch(activeBatch);
+      });
+    });
+  }
+
+  function autoFillBatchFromEntitlements(batch, snap) {
+    const unitMap = new Map(snap.units.map((u) => [u.id, u]));
+    const itemsMap = new Map(snap.items.map((i) => [i.id, i]));
+    const entries = batch.entries || {};
+    const issueIds = batch.issueItemIds || [];
+
+    (batch.personnelIds || []).forEach((pid) => {
+      const p = snap.personnel.find((x) => x.id === pid);
+      if (!p) return;
+      if (!entries[pid]) entries[pid] = { issue: {}, recover: {}, note: "" };
+      const ev = global.QTRuleEngine.evaluatePersonnelEntitlement(p, batch.year, {
+        packages: snap.entitlementPackages || [],
+        overrides: snap.entitlementOverrides || [],
+        itemsMap,
+        unitMap,
+        getPriceFn: null
+      });
+      const newIssue = {};
+      ev.lines.forEach((l) => {
+        if (issueIds.includes(l.itemId) && l.finalQty > 0) {
+          newIssue[l.itemId] = l.finalQty;
+        }
+      });
+      entries[pid].issue = newIssue;
+    });
+    batch.entries = entries;
+  }
+
+  function openBatchConfigModal(batch) {
+    const isEdit = Boolean(batch);
+    const snap = global.QTDB.getSnapshot();
+    const unitsSorted = global.QTDB.getUnitsSorted();
+
+    const selectedIssue = new Set((batch && batch.issueItemIds) || []);
+    const selectedRecover = new Set((batch && batch.recoverItemIds) || []);
+    const selectedUnits = new Set((batch && batch.unitFilterIds) || []);
+
+    const itemsSorted = snap.items.slice().sort((a, b) => a.code.localeCompare(b.code, "vi"));
+
+    const buildItemChecklist = (name, selectedSet) => itemsSorted.map((it) => `
+      <label class="chk-pill">
+        <input type="checkbox" name="${name}" value="${esc(it.id)}" ${selectedSet.has(it.id) ? "checked" : ""} />
+        <span>${esc(it.name)} <small class="text-muted">(${esc(it.code)})</small></span>
+      </label>
+    `).join("");
+
+    const unitChecklist = unitsSorted.map((u) => `
+      <label class="chk-pill">
+        <input type="checkbox" name="bc-unit" value="${esc(u.id)}" ${selectedUnits.has(u.id) ? "checked" : ""} />
+        <span>${esc(u.code)} - ${esc(u.name)}</span>
+      </label>
+    `).join("");
+
+    global.QTApp.openModal({
+      title: isEdit ? `Cấu hình Đợt: ${batch.code}` : "Tạo Đợt Cấp phát & Thu hồi mới",
+      size: "lg",
+      bodyHtml: `
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="bc-code">Mã đợt <span class="req">*</span></label>
+            <input id="bc-code" class="input" placeholder="VD: CP-DOT2-2026" value="${esc(batch ? batch.code : "")}" />
+          </div>
+          <div class="form-field">
+            <label for="bc-date">Ngày lập danh sách <span class="req">*</span></label>
+            <input id="bc-date" type="date" class="input" value="${esc(batch ? batch.batchDate : new Date().toISOString().slice(0, 10))}" />
+          </div>
+          <div class="form-field full">
+            <label for="bc-name">Tên biểu mẫu / Đợt cấp phát <span class="req">*</span></label>
+            <input id="bc-name" class="input" placeholder="VD: Danh sách cấp phát quân trang Đợt 2 năm 2026" value="${esc(batch ? batch.name : "")}" />
+          </div>
+          <div class="form-field">
+            <label for="bc-year">Áp dụng Tiêu chuẩn Năm <span class="req">*</span></label>
+            <input id="bc-year" type="number" class="input" value="${batch ? batch.year : 2026}" min="2000" max="2100" />
+          </div>
+          <div class="form-field">
+            <label for="bc-rows-page">Số dòng / trang in (Cộng &amp; Mang sang)</label>
+            <input id="bc-rows-page" type="number" class="input" value="${batch ? batch.rowsPerPage : 15}" min="0" max="100" />
+          </div>
+
+          <div class="form-section-title">Phạm vi Đơn vị &amp; Quân nhân trong đợt (Bỏ trống = tất cả đơn vị)</div>
+          <div class="form-field full">
+            <div class="chk-grid">${unitChecklist}</div>
+          </div>
+          <div class="form-field">
+            <label><input type="checkbox" id="bc-include-discharged" ${isEdit ? "" : ""} /> Bao gồm cả quân nhân "Ra quân/Xuất ngũ"</label>
+          </div>
+          <div class="form-field">
+            <label><input type="checkbox" id="bc-autofill" ${!isEdit ? "checked" : ""} /> Tự động điền số lượng định mức từ Bước 2</label>
+          </div>
+
+          <div class="form-section-title">MẶT HÀNG CẤP PHÁT (Bên trái) &amp; THU HỒI (Bên phải) — Tối đa ${C.MAX_DISTRIBUTION_ITEM_COLS} cột</div>
+          <div class="form-field full">
+            <label style="color:var(--primary);">Cột CẤP PHÁT (bên trái)</label>
+            <div class="chk-grid" style="max-height:150px;overflow-y:auto;padding:4px;border:1px solid var(--border);border-radius:6px;">
+              ${buildItemChecklist("bc-issue", selectedIssue)}
+            </div>
+          </div>
+          <div class="form-field full">
+            <label style="color:var(--warning);">Cột THU HỒI (bên phải)</label>
+            <div class="chk-grid" style="max-height:130px;overflow-y:auto;padding:4px;border:1px solid var(--border);border-radius:6px;">
+              ${buildItemChecklist("bc-recover", selectedRecover)}
+            </div>
+          </div>
+        </div>
+      `,
+      confirmText: isEdit ? "Cập nhật đợt" : "Tạo danh sách",
+      onConfirm: async () => {
+        const checked = (name) => Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map((el) => el.value);
+        const unitFilterIds = checked("bc-unit");
+        const issueItemIds = checked("bc-issue");
+        const recoverItemIds = checked("bc-recover");
+        const includeDischarged = document.getElementById("bc-include-discharged").checked;
+        const shouldAutofill = document.getElementById("bc-autofill").checked;
+        const year = parseInt(document.getElementById("bc-year").value, 10) || 2026;
+
+        let allowedUnits = null;
+        if (unitFilterIds.length > 0) {
+          allowedUnits = new Set();
+          unitFilterIds.forEach((uid) => {
+            global.QTDB.getDescendantUnitIds(uid).forEach((d) => allowedUnits.add(d));
+          });
+        }
+
+        const personnelIds = snap.personnel
+          .filter((p) => {
+            if (allowedUnits && !allowedUnits.has(p.unitId)) return false;
+            if (!includeDischarged && p.status === "Ra quân/Xuất ngũ") return false;
+            return true;
+          })
+          .map((p) => p.id);
+
+        const draft = {
+          id: batch ? batch.id : undefined,
+          code: document.getElementById("bc-code").value,
+          name: document.getElementById("bc-name").value,
+          year,
+          batchDate: document.getElementById("bc-date").value,
+          rowsPerPage: document.getElementById("bc-rows-page").value,
+          unitFilterIds,
+          personnelIds,
+          issueItemIds,
+          recoverItemIds,
+          entries: batch ? JSON.parse(JSON.stringify(batch.entries || {})) : {}
+        };
+
+        if (shouldAutofill) {
+          autoFillBatchFromEntitlements(draft, snap);
+        }
+
+        try {
+          const saved = await global.QTDB.saveDistributionBatch(draft);
+          viewState.selectedBatchId = saved.id;
+          global.QTApp.closeModal();
+          global.QTApp.refreshAll();
+          global.QTApp.toast(isEdit ? "Đã cập nhật cấu hình đợt." : `Đã tạo danh sách ${saved.code}.`);
+        } catch (err) {
+          global.QTApp.toast(err.message, "error");
+        }
+      }
+    });
+  }
+
+  global.QTUIDistribution = {
+    render,
+    UNIFORM_COLS,
+    SHOE_COLS,
+    HAT_COLS
+  };
+})(window);
