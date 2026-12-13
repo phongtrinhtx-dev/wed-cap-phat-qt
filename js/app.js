@@ -1,41 +1,6 @@
 (function (global) {
   "use strict";
 
-  const TAB_META = {
-    overview: {
-      title: "Tổng quan & Cấu trúc CSDL",
-      subtitle: "Quản lý lưu trữ bền vững, sao lưu và đồng bộ danh mục gốc"
-    },
-    units: {
-      title: "Quản lý Đơn vị",
-      subtitle: "Cơ cấu tổ chức, đơn vị cấp trên và thứ tự ưu tiên xuất danh sách"
-    },
-    personnel: {
-      title: "Quản lý Quân nhân & Cỡ số",
-      subtitle: "Thông tin định danh, biến động trạng thái và cỡ số quân trang cá nhân"
-    },
-    items: {
-      title: "Danh mục Mặt hàng & Lịch sử Giá",
-      subtitle: "Quản lý mặt hàng quân trang và theo dõi đơn giá kế hoạch theo thời điểm"
-    },
-    entitlements: {
-      title: "Tiêu chuẩn Quân trang trong năm",
-      subtitle: "Bộ quy tắc tự động ánh xạ định mức, nhân bản gói năm mới và hiệu chỉnh ngoại lệ"
-    },
-    distribution: {
-      title: "Danh sách Cấp phát & Thu hồi Quân trang",
-      subtitle: "Biểu mẫu cấp phát/thu hồi theo thứ tự đơn vị, tính Cộng/Mang sang và Tổng hợp cỡ số xuất kho"
-    },
-    budget: {
-      title: "Tổng hợp Dự toán & Nhu cầu Quân trang",
-      subtitle: "Phụ lục I (Yếu tố quân số, bếp ăn) và Phụ lục III (Nhu cầu quân trang thường xuyên & cỡ số)"
-    },
-    snapshots: {
-      title: "Lưu trữ thường xuyên & Chốt kỳ Snapshot",
-      subtitle: "Đóng băng dữ liệu theo Đợt/Quý/Năm để tra cứu quyết toán, đối chiếu biến động và xuất báo cáo chuẩn Excel/Word"
-    }
-  };
-
   let activeTab = "overview";
   let currentModalConfirm = null;
 
@@ -138,7 +103,7 @@
     });
   }
 
-  function switchTab(tabName) {
+  function switchTab(tabName, skipRender) {
     activeTab = tabName;
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tabName);
@@ -146,11 +111,11 @@
     document.querySelectorAll(".tab-panel").forEach((panel) => {
       panel.classList.toggle("active", panel.id === `tab-${tabName}`);
     });
-    const meta = TAB_META[tabName] || TAB_META.overview;
+    const meta = global.QTUIShell.getTabMeta(tabName);
     document.getElementById("page-title").textContent = meta.title;
     document.getElementById("page-subtitle").textContent = meta.subtitle;
     document.getElementById("sidebar").classList.remove("open");
-    renderActiveTab();
+    if (!skipRender) renderActiveTab();
   }
 
   function renderActiveTab() {
@@ -292,6 +257,13 @@
   }
 
   async function init() {
+    global.QTUIShell.renderShell();
+
+    const initialTab = global.QTUIShell.getInitialTabFromUrl();
+    if (initialTab && initialTab !== "overview") {
+      switchTab(initialTab, true);
+    }
+
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
@@ -328,6 +300,7 @@
     closeModal,
     confirmDialog,
     refreshAll,
+    switchTab,
     handleExportJson,
     handleExportExcel,
     triggerImportFile

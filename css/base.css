@@ -1,0 +1,88 @@
+/* Base: Design tokens, reset, typography, and shared utilities */
+:root {
+  --bg-app: #f3f5f3;
+  --bg-surface: #ffffff;
+  --bg-muted: #f8faf8;
+  --bg-sidebar: #162b22;
+  --bg-sidebar-hover: #213e31;
+  --bg-sidebar-active: #2c5241;
+
+  --primary: #1f513b;
+  --primary-hover: #173f2d;
+  --primary-soft: #e8f3ed;
+  --accent-gold: #c8962e;
+
+  --text-main: #18221d;
+  --text-secondary: #526058;
+  --text-muted: #78867e;
+
+  --border: #dce3dd;
+  --border-strong: #c3cec5;
+
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --warning: #b45309;
+  --warning-soft: #fffbeb;
+  --info: #0369a1;
+  --info-soft: #f0f9ff;
+  --success: #15803d;
+  --success-soft: #f0fdf4;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 20, 0.06);
+  --shadow-md: 0 6px 20px rgba(15, 23, 20, 0.08);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 20, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+/* Utilities */
+.text-right {
+  text-align: right;
+}
+
+.text-center {
+  text-align: center !important;
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+.text-success {
+  color: var(--success);
+}
+
+.text-danger {
+  color: var(--danger);
+}
+
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.hint-text {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}

@@ -1,0 +1,124 @@
+/* Module: Budget & Demand Appendices (Phase 4 - Phụ lục I & III) */
+.budget-app1-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.budget-table th,
+.budget-table td {
+  border: 1px solid var(--border-strong);
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+
+.budget-table th {
+  background: #edf2ee;
+  color: var(--text-main);
+  vertical-align: middle;
+}
+
+.budget-section-row td {
+  background: #dcebe1 !important;
+  color: #143d29;
+  font-size: 12.5px;
+  padding: 7px 10px !important;
+}
+
+.app1-grp-row td {
+  background: #f2f7f4;
+}
+
+.app1-subgrp-row td {
+  background: #f8faf9;
+}
+
+.link-count-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #86efac;
+  background: #f0fdf4;
+  color: #15803d;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.link-count-btn:hover {
+  background: #dcfce7;
+}
+
+.app3-table th,
+.app3-table td {
+  padding: 5px 6px;
+  font-size: 12px;
+}
+
+.col-item-stick {
+  min-width: 175px;
+  position: sticky;
+  left: 0;
+  background: #ffffff;
+  z-index: 2;
+  box-shadow: 1px 0 0 var(--border-strong);
+}
+
+thead .col-item-stick {
+  background: #edf2ee;
+  z-index: 3;
+}
+
+.th-grp-qs {
+  background: #e0f2fe !important;
+  color: #075985 !important;
+}
+
+.th-grp-sz {
+  background: #eef4ef !important;
+}
+
+.th-sz-group {
+  background: #e5ede7 !important;
+  font-size: 11.5px !important;
+}
+
+.th-grp-demand {
+  background: #dcfce7 !important;
+  color: #14532d !important;
+}
+
+.th-grp-stock {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+}
+
+.th-grp-propose {
+  background: #e0e7ff !important;
+  color: #3730a3 !important;
+}
+
+.th-grp-money {
+  background: #f3e8ff !important;
+  color: #581c87 !important;
+}
+
+.th-demand-col {
+  background: #f0fdf4 !important;
+}
+
+.th-inkind-col {
+  background: #eef2ff !important;
+}
+
+.th-total-money-col {
+  background: #faf5ff !important;
+}
+
+.sz-na {
+  background: #f8faf8;
+}

@@ -1,0 +1,22 @@
+/* Module: Units Hierarchy & Phase 5 Snapshots / Diff */
+
+/* Hierarchy indentation in Units table */
+.unit-tree-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-branch {
+  color: var(--text-muted);
+  font-family: monospace;
+}
+
+/* Snapshots & Diff comparison (Phase 5) */
+.snap-row-selected td {
+  background: #e8f3ed !important;
+}
+
+.diff-row-changed td {
+  background: #fffbeb;
+}
