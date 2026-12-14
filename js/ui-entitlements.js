@@ -21,6 +21,182 @@
     return global.QTApp.escapeHtml(str);
   }
 
+  function normalizeVi(str) {
+    return String(str == null ? "" : str)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .trim();
+  }
+
+  /**
+   * Reusable searchable item picker (supports Vietnamese unaccented search, group filter,
+   * keyboard navigation, and 1-click quick add).
+   */
+  function mountSearchableItemPicker(cfg) {
+    const host = document.getElementById(cfg.hostId);
+    if (!host) return null;
+
+    const snap = global.QTDB.getSnapshot();
+    const sortedItems = snap.items.slice().sort((a, b) => a.code.localeCompare(b.code, "vi"));
+    const sizeGroups = C.SIZE_GROUPS || ["Quân phục", "Giày dép", "Mũ", "Không cỡ số"];
+
+    const state = {
+      query: "",
+      sizeGroup: "ALL",
+      selectedId: sortedItems.length > 0 ? sortedItems[0].id : ""
+    };
+
+    host.innerHTML = `
+      <div class="item-picker">
+        <div class="item-picker-controls">
+          <input type="search" id="${cfg.prefix}-search" class="input"
+            placeholder="🔍 Tìm tên hoặc mã MH (VD: ao am, giay da, K08)..." autocomplete="off" />
+          <select id="${cfg.prefix}-grp" class="select" title="Lọc theo nhóm cỡ số">
+            <option value="ALL">Tất cả nhóm</option>
+            ${sizeGroups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")}
+          </select>
+          <input id="${cfg.prefix}-qty" type="number" min="0.01" step="any" value="1" class="input"
+            title="Nhập số nguyên hoặc số thập phân (VD: 0.5 = 50% quân số)" style="text-align:right;" />
+          <button type="button" class="btn btn-primary btn-sm" id="${cfg.prefix}-add-btn">${esc(cfg.addLabel || "+ Thêm vào gói")}</button>
+        </div>
+        <div class="item-picker-meta">
+          <span id="${cfg.prefix}-status"></span>
+          <span class="hint-text">Bấm <strong>+ Thêm</strong> trên dòng hoặc nhấn <kbd>Enter</kbd> để thêm nhanh</span>
+        </div>
+        <div class="item-picker-list" id="${cfg.prefix}-list" role="listbox"></div>
+      </div>
+    `;
+
+    const searchEl = document.getElementById(`${cfg.prefix}-search`);
+    const grpEl = document.getElementById(`${cfg.prefix}-grp`);
+    const qtyEl = document.getElementById(`${cfg.prefix}-qty`);
+    const addBtn = document.getElementById(`${cfg.prefix}-add-btn`);
+    const statusEl = document.getElementById(`${cfg.prefix}-status`);
+    const listEl = document.getElementById(`${cfg.prefix}-list`);
+
+    const getFiltered = () => {
+      const qNorm = normalizeVi(state.query);
+      const tokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
+      return sortedItems.filter((it) => {
+        if (state.sizeGroup !== "ALL" && it.sizeGroup !== state.sizeGroup) return false;
+        if (tokens.length === 0) return true;
+        const hay = normalizeVi(`${it.code} ${it.name} ${it.unitOfMeasure} ${it.sizeGroup} ${it.classification} ${it.note || ""}`);
+        return tokens.every((tk) => hay.includes(tk));
+      });
+    };
+
+    const readQty = () => {
+      const raw = Number(qtyEl.value);
+      return (Number.isFinite(raw) && raw > 0)
+        ? Math.max(0.01, Math.round(raw * 10000) / 10000)
+        : 1;
+    };
+
+    const triggerAdd = (itemId) => {
+      const targetId = itemId || state.selectedId;
+      if (!targetId) return;
+      cfg.onAdd(targetId, readQty());
+      renderList();
+    };
+
+    const renderList = () => {
+      const filtered = getFiltered();
+      if (!filtered.some((i) => i.id === state.selectedId)) {
+        state.selectedId = filtered.length > 0 ? filtered[0].id : "";
+      }
+
+      const existingMap = typeof cfg.getExistingQtyMap === "function" ? cfg.getExistingQtyMap() : new Map();
+      const targetYear = typeof cfg.getYear === "function" ? cfg.getYear() : viewState.targetYear;
+      const selItem = filtered.find((i) => i.id === state.selectedId);
+
+      statusEl.innerHTML = `Tìm thấy <strong>${filtered.length}</strong>/${sortedItems.length} mặt hàng` +
+        (selItem ? ` · Đang chọn: <strong>${esc(selItem.name)}</strong>` : "");
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="empty-state" style="padding:16px;">Không tìm thấy mặt hàng khớp "${esc(state.query)}".</div>`;
+        addBtn.disabled = true;
+        return;
+      }
+
+      addBtn.disabled = false;
+      listEl.innerHTML = filtered.map((it) => {
+        const isSel = it.id === state.selectedId;
+        const pr = global.QTDB.getCurrentItemPrice(it.id, `${targetYear}-12-31`);
+        const priceStr = pr ? formatMoney(pr.unitPrice) : "Chưa có giá";
+        const inPkgQty = existingMap.get(it.id);
+        return `
+          <div class="item-picker-row${isSel ? " selected" : ""}" data-pick-id="${esc(it.id)}" role="option" aria-selected="${isSel}">
+            <div class="item-picker-info">
+              <div class="item-picker-name">
+                ${esc(it.name)}
+                <span class="font-mono hint-text">(${esc(it.code)})</span>
+                ${inPkgQty ? `<span class="badge badge-green" style="margin-left:4px;">Đã có ×${inPkgQty}</span>` : ""}
+              </div>
+              <div class="item-picker-sub">${esc(it.unitOfMeasure)} · ${esc(it.sizeGroup)} · ${esc(it.classification)} · Giá: ${esc(priceStr)}</div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-quick-add="${esc(it.id)}">+ Thêm</button>
+          </div>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll("[data-pick-id]").forEach((rowEl) => {
+        rowEl.addEventListener("click", (e) => {
+          if (e.target.closest("[data-quick-add]")) return;
+          state.selectedId = rowEl.dataset.pickId;
+          renderList();
+        });
+        rowEl.addEventListener("dblclick", () => {
+          state.selectedId = rowEl.dataset.pickId;
+          triggerAdd(rowEl.dataset.pickId);
+        });
+      });
+
+      listEl.querySelectorAll("[data-quick-add]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.selectedId = btn.dataset.quickAdd;
+          triggerAdd(btn.dataset.quickAdd);
+        });
+      });
+    };
+
+    searchEl.addEventListener("input", (e) => {
+      state.query = e.target.value;
+      renderList();
+    });
+    searchEl.addEventListener("keydown", (e) => {
+      const filtered = getFiltered();
+      if (filtered.length === 0) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const curIdx = filtered.findIndex((i) => i.id === state.selectedId);
+        const nextIdx = e.key === "ArrowDown"
+          ? Math.min(filtered.length - 1, curIdx + 1)
+          : Math.max(0, curIdx - 1);
+        state.selectedId = filtered[nextIdx].id;
+        renderList();
+        const activeRow = listEl.querySelector(`[data-pick-id="${state.selectedId}"]`);
+        if (activeRow) activeRow.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        triggerAdd(state.selectedId);
+      }
+    });
+
+    grpEl.addEventListener("change", (e) => {
+      state.sizeGroup = e.target.value;
+      renderList();
+    });
+
+    addBtn.addEventListener("click", () => triggerAdd(state.selectedId));
+
+    renderList();
+    return { refresh: renderList, focusSearch: () => searchEl.focus() };
+  }
+
   function formatMoney(vndAmount) {
     const snap = global.QTDB.getSnapshot();
     const unit = snap.meta.moneyUnit || "vnd";
@@ -427,12 +603,6 @@
       });
     }
 
-    const availableExtraItems = snap.items
-      .slice()
-      .sort((a, b) => a.code.localeCompare(b.code, "vi"))
-      .map((i) => `<option value="${esc(i.id)}">${esc(i.code)} - ${esc(i.name)} (${esc(i.unitOfMeasure)})</option>`)
-      .join("");
-
     const reasonPresetOpts = C.ADJUSTMENT_REASONS.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join("");
 
     const histHtml = personHistory.length > 0
@@ -498,13 +668,12 @@
         </div>
 
         <div class="tailor-panel">
-          <strong>+ Thêm mặt hàng bổ sung ngoài gói / cấp phát đột xuất</strong>
-          <div style="display:grid;grid-template-columns:1.6fr 90px 1.2fr auto;gap:8px;margin-top:8px;align-items:center;">
-            <select id="pe-add-item" class="select">${availableExtraItems}</select>
-            <input id="pe-add-qty" type="number" min="0.01" step="any" value="1" class="input" />
-            <select id="pe-add-reason" class="select">${reasonPresetOpts}</select>
-            <button type="button" class="btn btn-outline" id="pe-add-btn">+ Thêm</button>
+          <strong style="display:block;margin-bottom:8px;">+ Tìm &amp; Thêm mặt hàng bổ sung ngoài gói / cấp phát đột xuất</strong>
+          <div style="margin-bottom:8px;">
+            <label for="pe-add-reason" style="font-size:12px;color:var(--text-secondary);">Lý do áp dụng khi thêm nhanh:</label>
+            <select id="pe-add-reason" class="select" style="width:100%;margin-top:4px;">${reasonPresetOpts}</select>
           </div>
+          <div id="pe-item-picker-host"></div>
         </div>
 
         <div class="form-field" style="margin-top:12px;">
@@ -517,30 +686,35 @@
       onOpen: () => {
         renderLinesTable();
 
-        document.getElementById("pe-add-btn").addEventListener("click", () => {
-          const itemId = document.getElementById("pe-add-item").value;
-          const rawQty = Number(document.getElementById("pe-add-qty").value);
-          const qty = rawQty > 0 ? Math.round(rawQty * 10000) / 10000 : 1;
-          const reason = document.getElementById("pe-add-reason").value;
-          const existing = workingLines.find((l) => l.itemId === itemId);
-          if (existing) {
-            existing.finalQty += qty;
-            if (!existing.reason) existing.reason = reason;
-          } else {
-            const item = itemsMap.get(itemId);
-            const priceObj = global.QTDB.getCurrentItemPrice(itemId, `${year}-12-31`);
-            workingLines.push({
-              itemId,
-              item,
-              baseQty: 0,
-              finalQty: qty,
-              unitPrice: priceObj ? Number(priceObj.unitPrice) || 0 : 0,
-              sources: ["Bổ sung ngoài gói"],
-              reason
-            });
+        const pePicker = mountSearchableItemPicker({
+          hostId: "pe-item-picker-host",
+          prefix: "pe-pick",
+          addLabel: "+ Thêm",
+          getYear: () => year,
+          getExistingQtyMap: () => new Map(workingLines.map((l) => [l.itemId, l.finalQty])),
+          onAdd: (itemId, qty) => {
+            const reason = document.getElementById("pe-add-reason").value;
+            const existing = workingLines.find((l) => l.itemId === itemId);
+            if (existing) {
+              existing.finalQty = Math.round((existing.finalQty + qty) * 10000) / 10000;
+              if (!existing.reason) existing.reason = reason;
+            } else {
+              const item = itemsMap.get(itemId);
+              const priceObj = global.QTDB.getCurrentItemPrice(itemId, `${year}-12-31`);
+              workingLines.push({
+                itemId,
+                item,
+                baseQty: 0,
+                finalQty: qty,
+                unitPrice: priceObj ? Number(priceObj.unitPrice) || 0 : 0,
+                sources: ["Bổ sung ngoài gói"],
+                reason
+              });
+            }
+            renderLinesTable();
           }
-          renderLinesTable();
         });
+        if (pePicker) pePicker.refresh();
 
         const resetBtn = document.getElementById("pe-reset-btn");
         if (resetBtn) {
@@ -783,11 +957,6 @@
 
     const timeOpts = C.TIME_RULES.map((t) => `<option value="${esc(t.value)}" ${(cond.timeRule || "ALL") === t.value ? "selected" : ""}>${esc(t.label)}</option>`).join("");
     const pkgTypeOpts = C.PACKAGE_TYPES.map((t) => `<option value="${esc(t.value)}" ${(pkg ? pkg.packageType : "BASE") === t.value ? "selected" : ""}>${esc(t.label)}</option>`).join("");
-    const catalogOpts = snap.items
-      .slice()
-      .sort((a, b) => a.code.localeCompare(b.code, "vi"))
-      .map((i) => `<option value="${esc(i.id)}">${esc(i.code)} - ${esc(i.name)} (${esc(i.unitOfMeasure)})</option>`)
-      .join("");
 
     function formatQtyRuleHint(qty) {
       const q = Number(qty) || 0;
@@ -955,11 +1124,8 @@
             </div>
           </div>
           <div class="form-field full">
-            <div style="display:grid;grid-template-columns:1.6fr 110px auto;gap:8px;align-items:center;">
-              <select id="pk-add-item-sel" class="select">${catalogOpts}</select>
-              <input id="pk-add-item-qty" type="number" min="0.01" step="any" value="1" class="input" title="Nhập số nguyên hoặc số thập phân (VD: 0.5 = 50% quân số)" />
-              <button type="button" class="btn btn-outline" id="pk-add-item-btn">+ Thêm vào gói</button>
-            </div>
+            <label style="margin-bottom:4px;">Tìm kiếm &amp; Thêm mặt hàng quân trang vào gói</label>
+            <div id="pk-item-picker-host"></div>
           </div>
           <div class="form-field">
             <label><input type="checkbox" id="pk-active" ${!pkg || pkg.isActive !== false ? "checked" : ""} /> Kích hoạt gói tiêu chuẩn này</label>
@@ -982,19 +1148,36 @@
         timeSel.addEventListener("change", syncTimeUi);
         syncTimeUi();
 
-        renderPackageItems();
-
-        document.getElementById("pk-add-item-btn").addEventListener("click", () => {
-          const itemId = document.getElementById("pk-add-item-sel").value;
-          const rawQty = Number(document.getElementById("pk-add-item-qty").value);
-          const qty = (Number.isFinite(rawQty) && rawQty > 0)
-            ? Math.max(0.01, Math.round(rawQty * 10000) / 10000)
-            : 1;
-          const exist = workingItems.find((x) => x.itemId === itemId);
-          if (exist) exist.quantity = Math.round((exist.quantity + qty) * 10000) / 10000;
-          else workingItems.push({ itemId, quantity: qty, note: "" });
+        let pkgPicker = null;
+        const refreshAllPkgUi = () => {
           renderPackageItems();
+          if (pkgPicker) pkgPicker.refresh();
+        };
+
+        pkgPicker = mountSearchableItemPicker({
+          hostId: "pk-item-picker-host",
+          prefix: "pk-pick",
+          addLabel: "+ Thêm vào gói",
+          getYear: () => Number(document.getElementById("pk-year").value) || viewState.targetYear,
+          getExistingQtyMap: () => new Map(workingItems.map((x) => [x.itemId, x.quantity])),
+          onAdd: (itemId, qty) => {
+            const exist = workingItems.find((x) => x.itemId === itemId);
+            if (exist) exist.quantity = Math.round((exist.quantity + qty) * 10000) / 10000;
+            else workingItems.push({ itemId, quantity: qty, note: "" });
+            refreshAllPkgUi();
+          }
         });
+
+        renderPackageItems();
+        const itemsTbody = document.getElementById("pk-items-tbody");
+        if (itemsTbody) {
+          itemsTbody.addEventListener("click", (e) => {
+            if (e.target.closest("[data-pk-del]") && pkgPicker) {
+              setTimeout(() => pkgPicker.refresh(), 0);
+            }
+          });
+        }
+        document.getElementById("pk-year").addEventListener("change", refreshAllPkgUi);
       },
       onConfirm: async () => {
         const checked = (name) => Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map((el) => el.value);
