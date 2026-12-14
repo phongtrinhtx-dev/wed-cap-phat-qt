@@ -614,6 +614,10 @@
         overrides: snap.entitlementOverrides || [],
         itemsMap: itemMap,
         unitMap,
+        allocationMap: global.QTRuleEngine.buildCohortAllocation(snap.personnel || [], activeYear, {
+          packages: snap.entitlementPackages || [],
+          unitMap
+        }),
         getPriceFn: global.QTDB.getCurrentItemPrice
       };
       snap.personnel

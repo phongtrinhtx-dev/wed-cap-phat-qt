@@ -558,6 +558,9 @@
 
     const activePersonnel = personnel.filter((p) => p.status !== "Ra quân/Xuất ngũ");
     const entries1 = {};
+    const seedAllocMap = global.QTRuleEngine
+      ? global.QTRuleEngine.buildCohortAllocation(activePersonnel, 2026, { packages, unitMap })
+      : null;
 
     activePersonnel.forEach((p) => {
       const issue = {};
@@ -568,6 +571,7 @@
           overrides,
           itemsMap,
           unitMap,
+          allocationMap: seedAllocMap,
           getPriceFn: null
         });
         ev.lines.forEach((l) => {

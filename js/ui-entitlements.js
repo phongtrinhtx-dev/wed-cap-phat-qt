@@ -126,6 +126,10 @@
       overrides: snap.entitlementOverrides,
       itemsMap,
       unitMap,
+      allocationMap: global.QTRuleEngine.buildCohortAllocation(snap.personnel, viewState.targetYear, {
+        packages: snap.entitlementPackages,
+        unitMap
+      }),
       getPriceFn: global.QTDB.getCurrentItemPrice
     };
 
@@ -359,6 +363,13 @@
       </div>
     `).join("") || `<div class="badge badge-red">Chưa khớp gói tiêu chuẩn nào trong năm ${year}. Bạn có thể thêm định mức thủ công bên dưới.</div>`;
 
+    const pctSkippedHtml = (ev.percentageSkipped && ev.percentageSkipped.length > 0)
+      ? `<div class="hint-text" style="margin-top:6px;padding:6px 10px;background:var(--warning-soft);border-radius:6px;">
+          <strong>Định mức theo % quân số (chưa phân bổ cho cá nhân này):</strong>
+          ${ev.percentageSkipped.map((x) => `${esc(x.itemName)} (${x.pct}% QS)`).join(", ")}
+        </div>`
+      : "";
+
     const personHistory = snap.entitlementHistory
       .filter((h) => h.personnelId === p.id && Number(h.year) === Number(year))
       .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
@@ -384,7 +395,7 @@
             </td>
             <td class="text-right"><strong>${line.baseQty}</strong></td>
             <td class="text-right" style="width:105px;">
-              <input type="number" min="0" step="1" class="input" style="width:82px;text-align:right;" data-pe-qty="${idx}" value="${line.finalQty}" />
+              <input type="number" min="0" step="any" class="input" style="width:82px;text-align:right;" data-pe-qty="${idx}" value="${line.finalQty}" />
             </td>
             <td class="text-right">${deltaText}</td>
             <td class="text-right">${formatMoney(lineTotal)}</td>
@@ -461,6 +472,7 @@
             ${ev.hasOverrides ? `<button type="button" class="btn btn-soft-danger btn-sm" id="pe-reset-btn">↩️ Khôi phục theo quy tắc gốc</button>` : ""}
           </div>
           ${matchedHtml}
+          ${pctSkippedHtml}
         </div>
 
         <div class="card" style="margin-bottom:12px;">
@@ -489,7 +501,7 @@
           <strong>+ Thêm mặt hàng bổ sung ngoài gói / cấp phát đột xuất</strong>
           <div style="display:grid;grid-template-columns:1.6fr 90px 1.2fr auto;gap:8px;margin-top:8px;align-items:center;">
             <select id="pe-add-item" class="select">${availableExtraItems}</select>
-            <input id="pe-add-qty" type="number" min="1" value="1" class="input" />
+            <input id="pe-add-qty" type="number" min="0.01" step="any" value="1" class="input" />
             <select id="pe-add-reason" class="select">${reasonPresetOpts}</select>
             <button type="button" class="btn btn-outline" id="pe-add-btn">+ Thêm</button>
           </div>
@@ -507,7 +519,8 @@
 
         document.getElementById("pe-add-btn").addEventListener("click", () => {
           const itemId = document.getElementById("pe-add-item").value;
-          const qty = Math.max(1, Number(document.getElementById("pe-add-qty").value) || 1);
+          const rawQty = Number(document.getElementById("pe-add-qty").value);
+          const qty = rawQty > 0 ? Math.round(rawQty * 10000) / 10000 : 1;
           const reason = document.getElementById("pe-add-reason").value;
           const existing = workingLines.find((l) => l.itemId === itemId);
           if (existing) {
@@ -583,7 +596,9 @@
 
       const itemPreview = (pkg.items || []).slice(0, 3).map((l) => {
         const it = itemsMap.get(l.itemId);
-        return `${it ? it.name : l.itemId} (×${l.quantity})`;
+        const q = Number(l.quantity) || 0;
+        const pctTag = Math.abs(q - Math.round(q)) > 1e-6 ? ` · ${Math.round(q * 100)}% QS` : "";
+        return `${it ? it.name : l.itemId} (×${q}${pctTag})`;
       }).join(", ") + ((pkg.items || []).length > 3 ? `, +${pkg.items.length - 3} mục nữa` : "");
 
       return `
@@ -774,6 +789,19 @@
       .map((i) => `<option value="${esc(i.id)}">${esc(i.code)} - ${esc(i.name)} (${esc(i.unitOfMeasure)})</option>`)
       .join("");
 
+    function formatQtyRuleHint(qty) {
+      const q = Number(qty) || 0;
+      if (q <= 0) return "";
+      const isFrac = Math.abs(q - Math.round(q)) > 1e-6;
+      if (!isFrac) return "";
+      if (q < 1) {
+        return `<div class="hint-text" style="color:var(--warning);font-weight:600;">${Math.round(q * 100)}% quân số hưởng</div>`;
+      }
+      const baseInt = Math.floor(q + 1e-9);
+      const fracPct = Math.round((q - baseInt) * 100);
+      return `<div class="hint-text" style="color:var(--warning);font-weight:600;">${baseInt}/người + ${fracPct}% QS thêm 1</div>`;
+    }
+
     function renderPackageItems() {
       const tbody = document.getElementById("pk-items-tbody");
       const totalEl = document.getElementById("pk-est-total");
@@ -784,14 +812,18 @@
         const it = itemsMap.get(line.itemId);
         const pr = global.QTDB.getCurrentItemPrice(line.itemId, `${yearVal}-12-31`);
         const unitPrice = pr ? Number(pr.unitPrice) || 0 : 0;
-        const subTotal = unitPrice * (Number(line.quantity) || 0);
+        const qtyNum = Number(line.quantity) || 0;
+        const subTotal = unitPrice * qtyNum;
         total += subTotal;
         return `
           <tr>
             <td><strong>${it ? esc(it.name) : esc(line.itemId)}</strong> <span class="hint-text font-mono">${it ? esc(it.code) : ""}</span></td>
             <td>${it ? esc(it.unitOfMeasure) : ""}</td>
-            <td style="width:95px;"><input type="number" min="1" step="1" class="input" style="width:80px;text-align:right;" data-pk-qty="${idx}" value="${line.quantity}" /></td>
-            <td class="text-right">${formatMoney(subTotal)}</td>
+            <td style="width:135px;">
+              <input type="number" min="0.01" step="any" class="input" style="width:92px;text-align:right;" data-pk-qty="${idx}" value="${line.quantity}" />
+              <div data-pk-hint="${idx}">${formatQtyRuleHint(qtyNum)}</div>
+            </td>
+            <td class="text-right" data-pk-sub="${idx}">${formatMoney(subTotal)}</td>
             <td><input class="input" style="width:100%;" data-pk-note="${idx}" placeholder="Ghi chú..." value="${esc(line.note || "")}" /></td>
             <td class="td-actions"><button type="button" class="btn btn-soft-danger btn-sm" data-pk-del="${idx}">Xóa</button></td>
           </tr>
@@ -800,9 +832,37 @@
 
       if (totalEl) totalEl.textContent = formatMoney(total);
 
+      const updateTotalsInPlace = () => {
+        let running = 0;
+        workingItems.forEach((line, i) => {
+          const pr = global.QTDB.getCurrentItemPrice(line.itemId, `${yearVal}-12-31`);
+          const unitPrice = pr ? Number(pr.unitPrice) || 0 : 0;
+          const q = Number(line.quantity) || 0;
+          const sub = unitPrice * q;
+          running += sub;
+          const subEl = tbody.querySelector(`[data-pk-sub="${i}"]`);
+          if (subEl) subEl.textContent = formatMoney(sub);
+          const hintEl = tbody.querySelector(`[data-pk-hint="${i}"]`);
+          if (hintEl) hintEl.innerHTML = formatQtyRuleHint(q);
+        });
+        if (totalEl) totalEl.textContent = formatMoney(running);
+      };
+
       tbody.querySelectorAll("[data-pk-qty]").forEach((inp) => {
         inp.addEventListener("input", () => {
-          workingItems[Number(inp.dataset.pkQty)].quantity = Math.max(1, Number(inp.value) || 1);
+          const idx = Number(inp.dataset.pkQty);
+          const raw = Number(inp.value);
+          if (Number.isFinite(raw) && raw > 0) {
+            workingItems[idx].quantity = Math.round(raw * 10000) / 10000;
+            updateTotalsInPlace();
+          }
+        });
+        inp.addEventListener("change", () => {
+          const idx = Number(inp.dataset.pkQty);
+          const raw = Number(inp.value);
+          workingItems[idx].quantity = (Number.isFinite(raw) && raw > 0)
+            ? Math.max(0.01, Math.round(raw * 10000) / 10000)
+            : 1;
           renderPackageItems();
         });
       });
@@ -882,22 +942,22 @@
             </div>
           </div>
 
-          <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;">
-            <span>Danh sách Mặt hàng &amp; Định mức / năm</span>
+          <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <span>Danh sách Mặt hàng &amp; Định mức / năm <small class="hint-text" style="font-weight:400;">(Nhập số thập phân VD 0.5 để tính 50% tổng quân số áp dụng)</small></span>
             <span>Dự toán / người: <strong id="pk-est-total">0 đ</strong></span>
           </div>
           <div class="form-field full">
             <div class="table-wrap" style="border:1px solid var(--border);border-radius:6px;">
               <table>
-                <thead><tr><th>Mặt hàng</th><th>ĐVT</th><th>SL/năm</th><th class="text-right">Thành tiền</th><th>Ghi chú</th><th></th></tr></thead>
+                <thead><tr><th>Mặt hàng</th><th>ĐVT</th><th>SL/năm (hoặc tỷ lệ)</th><th class="text-right">Thành tiền</th><th>Ghi chú</th><th></th></tr></thead>
                 <tbody id="pk-items-tbody"></tbody>
               </table>
             </div>
           </div>
           <div class="form-field full">
-            <div style="display:grid;grid-template-columns:1.6fr 95px auto;gap:8px;align-items:center;">
+            <div style="display:grid;grid-template-columns:1.6fr 110px auto;gap:8px;align-items:center;">
               <select id="pk-add-item-sel" class="select">${catalogOpts}</select>
-              <input id="pk-add-item-qty" type="number" min="1" value="1" class="input" />
+              <input id="pk-add-item-qty" type="number" min="0.01" step="any" value="1" class="input" title="Nhập số nguyên hoặc số thập phân (VD: 0.5 = 50% quân số)" />
               <button type="button" class="btn btn-outline" id="pk-add-item-btn">+ Thêm vào gói</button>
             </div>
           </div>
@@ -926,9 +986,12 @@
 
         document.getElementById("pk-add-item-btn").addEventListener("click", () => {
           const itemId = document.getElementById("pk-add-item-sel").value;
-          const qty = Math.max(1, Number(document.getElementById("pk-add-item-qty").value) || 1);
+          const rawQty = Number(document.getElementById("pk-add-item-qty").value);
+          const qty = (Number.isFinite(rawQty) && rawQty > 0)
+            ? Math.max(0.01, Math.round(rawQty * 10000) / 10000)
+            : 1;
           const exist = workingItems.find((x) => x.itemId === itemId);
-          if (exist) exist.quantity += qty;
+          if (exist) exist.quantity = Math.round((exist.quantity + qty) * 10000) / 10000;
           else workingItems.push({ itemId, quantity: qty, note: "" });
           renderPackageItems();
         });

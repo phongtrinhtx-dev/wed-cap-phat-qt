@@ -63,13 +63,6 @@
     // Temporarily evaluate Appendix 3 using frozen prices
     const unitsMap = new Map((f.units || []).map((u) => [u.id, u]));
     const itemsMap = new Map((f.items || []).map((i) => [i.id, i]));
-    const evalCtx = {
-      packages: f.entitlementPackages || [],
-      overrides: f.entitlementOverrides || [],
-      itemsMap,
-      unitMap: unitsMap,
-      getPriceFn: getFrozenPrice
-    };
 
     const allowedUnits = scope !== "ALL" ? (() => {
       const set = new Set([scope]);
@@ -90,6 +83,18 @@
       if (allowedUnits && !allowedUnits.has(p.unitId)) return false;
       return p.status !== "Ra quân/Xuất ngũ";
     });
+
+    const evalCtx = {
+      packages: f.entitlementPackages || [],
+      overrides: f.entitlementOverrides || [],
+      itemsMap,
+      unitMap: unitsMap,
+      allocationMap: global.QTRuleEngine.buildCohortAllocation(eligible, yr, {
+        packages: f.entitlementPackages || [],
+        unitMap: unitsMap
+      }),
+      getPriceFn: getFrozenPrice
+    };
 
     const rowMap = new Map();
     const overrides = plan.appendix3Overrides || {};

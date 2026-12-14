@@ -1088,8 +1088,13 @@
       // Sync entitlement quantities for non-manual issue cells
       if (global.QTRuleEngine && Array.isArray(batch.issueItemIds)) {
         const issueIds = batch.issueItemIds;
+        const allocationMap = global.QTRuleEngine.buildCohortAllocation(state.cache.personnel || [], batch.year, {
+          packages: state.cache.entitlementPackages || [],
+          unitMap,
+          includeDischarged: Boolean(batch.includeDischarged)
+        });
         pids.forEach((pid) => {
-          if (options.updatedPersonId && options.updatedPersonId !== pid && !options.year && !options.forceAll) {
+          if (allocationMap.size === 0 && options.updatedPersonId && options.updatedPersonId !== pid && !options.year && !options.forceAll) {
             return;
           }
           const p = personnelMap.get(pid);
@@ -1099,6 +1104,8 @@
             overrides: state.cache.entitlementOverrides || [],
             itemsMap,
             unitMap,
+            allocationMap,
+            includeDischarged: Boolean(batch.includeDischarged),
             getPriceFn: null
           });
           const prevEntry = entries[pid] || { issue: {}, recover: {}, note: "", manualIssue: {} };

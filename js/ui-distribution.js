@@ -604,6 +604,11 @@
     const itemsMap = new Map(snap.items.map((i) => [i.id, i]));
     const entries = batch.entries || {};
     const issueIds = batch.issueItemIds || [];
+    const allocationMap = global.QTRuleEngine.buildCohortAllocation(snap.personnel || [], batch.year, {
+      packages: snap.entitlementPackages || [],
+      unitMap,
+      includeDischarged: Boolean(batch.includeDischarged)
+    });
 
     (batch.personnelIds || []).forEach((pid) => {
       const p = snap.personnel.find((x) => x.id === pid);
@@ -614,6 +619,8 @@
         overrides: snap.entitlementOverrides || [],
         itemsMap,
         unitMap,
+        allocationMap,
+        includeDischarged: Boolean(batch.includeDischarged),
         getPriceFn: null
       });
       const newIssue = {};
