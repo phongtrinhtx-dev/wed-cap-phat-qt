@@ -471,6 +471,10 @@
       }
     ];
 
+    entitlementPackages.forEach((pkg) => {
+      pkg.items = (pkg.items || []).map((line) => Object.assign({ entitlementRatio: 100 }, line));
+    });
+
     const entitlementOverrides = [
       {
         id: "ovr_qn08_2026",

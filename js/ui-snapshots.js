@@ -110,6 +110,7 @@
             item,
             formLabel: item.classification,
             targetLabel: "Tổng hợp",
+            ratioSet: new Set(),
             personSet: new Set(),
             sizeCounts: {},
             demandTotal: 0,
@@ -122,6 +123,7 @@
           });
         }
         const row = rowMap.get(item.id);
+        (line.ratios || [line.entitlementRatio || 100]).forEach((rt) => row.ratioSet.add(Number(rt) || 100));
         row.personSet.add(p.id);
         row.demandTotal += line.finalQty;
         if (tg === "SQ_QNCN") row.demandSqQncn += line.finalQty;
@@ -148,8 +150,11 @@
         const cashQty = Math.min(Math.max(0, Number(ovr.cashQty) || 0), Math.max(0, r.demandTotal - stockQty));
         const inKindQty = Math.max(0, r.demandTotal - stockQty - cashQty);
         const pK = r.unitPriceThousand;
+        const ratiosArr = Array.from(r.ratioSet || []).filter((x) => x > 0).sort((a, b) => a - b);
+        const ratioNumeric = ratiosArr.length === 1 ? ratiosArr[0] : (ratiosArr.length > 0 ? Math.min(...ratiosArr) : 100);
+        const ratioLabel = ratiosArr.length === 0 ? "100%" : (ratiosArr.length === 1 ? `${ratiosArr[0]}%` : `${ratiosArr.join("/")}%`);
         return Object.assign({}, r, {
-          qtAssured, qlNotified, stockQty, cashQty, inKindQty,
+          qtAssured, qlNotified, ratioNumeric, ratioLabel, stockQty, cashQty, inKindQty,
           amountDemand: r.demandTotal * pK,
           amountStock: stockQty * pK,
           amountInKind: inKindQty * pK,
@@ -258,6 +263,7 @@
           <td class="font-mono">${esc(r.item.code)}</td>
           <td><strong>${esc(r.item.name)}</strong></td>
           <td class="text-center">${esc(r.item.unitOfMeasure)}</td>
+          <td class="text-center"><span class="badge ${r.ratioNumeric < 100 ? "badge-amber" : "badge-neutral"}">${esc(r.ratioLabel || "100%")}</span></td>
           <td class="text-center">${r.qtAssured}</td>
           <td class="text-right"><strong>${fmtNum(r.demandTotal)}</strong></td>
           <td class="text-right">${fmtNum(r.stockQty)}</td>
@@ -364,6 +370,7 @@
                       <th>Mã MH</th>
                       <th>Mặt hàng</th>
                       <th class="text-center">ĐVT</th>
+                      <th class="text-center">Tỷ lệ BĐ</th>
                       <th class="text-center">QS BĐ</th>
                       <th class="text-right">Nhu cầu</th>
                       <th class="text-right">Tồn kho</th>
@@ -376,7 +383,7 @@
                   <tbody>
                     ${frozenRowsHtml}
                     <tr class="dist-grand-row">
-                      <td colspan="5" class="text-right"><strong>TỔNG CỘNG ĐÃ CHỐT</strong></td>
+                      <td colspan="6" class="text-right"><strong>TỔNG CỘNG ĐÃ CHỐT</strong></td>
                       <td class="text-right"><strong>${fmtNum(fApp3.totals.demandTotal)}</strong></td>
                       <td class="text-right"><strong>${fmtNum(fApp3.totals.stockQty)}</strong></td>
                       <td class="text-right"><strong>${fmtNum(fApp3.totals.inKindQty)}</strong></td>

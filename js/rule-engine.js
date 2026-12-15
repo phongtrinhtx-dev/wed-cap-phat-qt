@@ -99,6 +99,35 @@
     return Math.round(n * 10000) / 10000;
   }
 
+  function normalizeRatio(val) {
+    if (val === undefined || val === null || val === "") return 100;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 100;
+    return Math.min(100, Math.max(1, Math.round(n * 100) / 100));
+  }
+
+  function normalizePackageLine(line) {
+    if (!line || !line.itemId) return null;
+    const hasExplicitRatio =
+      line.entitlementRatio !== undefined &&
+      line.entitlementRatio !== null &&
+      line.entitlementRatio !== "";
+    let quantity = normalizeQty(line.quantity);
+    let entitlementRatio = 100;
+    if (hasExplicitRatio) {
+      entitlementRatio = normalizeRatio(line.entitlementRatio);
+    } else if (quantity > 0 && quantity < 1) {
+      entitlementRatio = Math.min(100, Math.max(1, Math.round(quantity * 100)));
+      quantity = 1;
+    }
+    return {
+      itemId: String(line.itemId),
+      quantity,
+      entitlementRatio,
+      note: String(line.note || "").trim()
+    };
+  }
+
   function isFractionalQty(qty) {
     return Math.abs(qty - Math.round(qty)) > 1e-6;
   }
@@ -136,18 +165,18 @@
     const yearPackages = (packages || []).filter((p) => Number(p.year) === yr && p.isActive !== false);
     const pool = (personnelList || []).filter((p) => includeDischarged || p.status !== "Ra quân/Xuất ngũ");
 
-    // Group eligible active personnel per (pkg.id, itemId) for lines with fractional quantities
+    // Group eligible active personnel per (pkg.id, itemId) for lines with ratio < 100% or fractional quantities
     const buckets = new Map();
     for (const person of pool) {
       const { activeEntries } = getActivePackagesForPerson(person, yr, yearPackages, unitMap);
       for (const { pkg } of activeEntries) {
-        for (const line of (pkg.items || [])) {
-          if (!line.itemId) continue;
-          const rawQty = normalizeQty(line.quantity);
-          if (!isFractionalQty(rawQty)) continue;
-          const bKey = `${pkg.id}__${line.itemId}`;
+        for (const rawLine of (pkg.items || [])) {
+          const norm = normalizePackageLine(rawLine);
+          if (!norm || norm.quantity <= 0) continue;
+          if (norm.entitlementRatio >= 100 && !isFractionalQty(norm.quantity)) continue;
+          const bKey = `${pkg.id}__${norm.itemId}`;
           if (!buckets.has(bKey)) {
-            buckets.set(bKey, { pkg, line, rawQty, people: [] });
+            buckets.set(bKey, { pkg, norm, people: [] });
           }
           buckets.get(bKey).people.push(person);
         }
@@ -155,36 +184,57 @@
     }
 
     const allocationMap = new Map();
-    for (const { pkg, line, rawQty, people } of buckets.values()) {
-      const baseInt = Math.floor(rawQty + 1e-9);
-      const frac = Math.max(0, rawQty - baseInt);
+    for (const { pkg, norm, people } of buckets.values()) {
       const totalMatched = people.length;
-      const extraCount = Math.min(totalMatched, Math.round(totalMatched * frac));
-      const pct = Math.round(rawQty * 100);
-      const fracPct = Math.round(frac * 100);
+      const qty = norm.quantity;
+      const ratio = norm.entitlementRatio;
+      const targetTotal = Math.ceil(Math.round(((totalMatched * qty * ratio) / 100) * 1e9) / 1e9);
 
       // Deterministic pseudo-random sort across matched personnel ("quân số bất kỳ")
       const ranked = people
         .map((p) => ({
           person: p,
-          score: hashUnitFloat(`${yr}|${pkg.id}|${line.itemId}|${p.id}`)
+          score: hashUnitFloat(`${yr}|${pkg.id}|${norm.itemId}|${p.id}`)
         }))
         .sort((a, b) => (a.score !== b.score ? a.score - b.score : String(a.person.id).localeCompare(String(b.person.id))));
 
-      ranked.forEach((entry, idx) => {
-        const selected = idx < extraCount;
-        const allocatedQty = baseInt + (selected ? 1 : 0);
-        allocationMap.set(`${pkg.id}__${line.itemId}__${entry.person.id}`, {
-          allocatedQty,
-          baseInt,
-          selected,
-          rawQty,
-          pct,
-          fracPct,
-          totalMatched,
-          selectedCount: extraCount
+      if (ratio < 100) {
+        const perPersonUnit = isFractionalQty(qty) ? Math.max(1, Math.round(qty)) : qty;
+        const fullCount = Math.min(totalMatched, Math.floor(targetTotal / perPersonUnit));
+        const rem = Math.max(0, targetTotal - fullCount * perPersonUnit);
+        const selectedCount = Math.min(totalMatched, fullCount + (rem > 0 ? 1 : 0));
+
+        ranked.forEach((entry, idx) => {
+          let allocatedQty = 0;
+          if (idx < fullCount) allocatedQty = perPersonUnit;
+          else if (idx === fullCount && rem > 0) allocatedQty = rem;
+          allocationMap.set(`${pkg.id}__${norm.itemId}__${entry.person.id}`, {
+            allocatedQty,
+            selected: allocatedQty > 0,
+            quantity: qty,
+            entitlementRatio: ratio,
+            totalMatched,
+            selectedCount,
+            targetTotal
+          });
         });
-      });
+      } else {
+        const baseInt = Math.floor(qty + 1e-9);
+        const extraCount = Math.min(totalMatched, Math.max(0, targetTotal - totalMatched * baseInt));
+        ranked.forEach((entry, idx) => {
+          const selected = idx < extraCount;
+          const allocatedQty = baseInt + (selected ? 1 : 0);
+          allocationMap.set(`${pkg.id}__${norm.itemId}__${entry.person.id}`, {
+            allocatedQty,
+            selected,
+            quantity: qty,
+            entitlementRatio: ratio,
+            totalMatched,
+            selectedCount: extraCount,
+            targetTotal
+          });
+        });
+      }
     }
 
     return allocationMap;
@@ -206,49 +256,60 @@
     const itemEntriesMap = new Map();
     const percentageSkipped = [];
     for (const { pkg } of activeEntries) {
-      for (const line of (pkg.items || [])) {
-        if (!line.itemId) continue;
-        const rawQty = normalizeQty(line.quantity);
+      for (const rawLine of (pkg.items || [])) {
+        const norm = normalizePackageLine(rawLine);
+        if (!norm || norm.quantity <= 0) continue;
+        const rawQty = norm.quantity;
+        const ratio = norm.entitlementRatio;
         let qty = rawQty;
-        let sourceLabel = `${pkg.name} (+${rawQty})`;
+        let sourceLabel = ratio < 100
+          ? `${pkg.name} (+${rawQty} · ${ratio}% QS)`
+          : `${pkg.name} (+${rawQty})`;
 
-        if (isFractionalQty(rawQty)) {
-          const baseInt = Math.floor(rawQty + 1e-9);
-          const frac = Math.max(0, rawQty - baseInt);
-          const pct = Math.round(rawQty * 100);
+        if (ratio < 100 || isFractionalQty(rawQty)) {
           if (person.status === "Ra quân/Xuất ngũ" && !context.includeDischarged) {
-            qty = baseInt;
+            qty = ratio < 100 ? 0 : Math.floor(rawQty + 1e-9);
           } else if (allocationMap) {
-            const alloc = allocationMap.get(`${pkg.id}__${line.itemId}__${person.id}`);
+            const alloc = allocationMap.get(`${pkg.id}__${norm.itemId}__${person.id}`);
             if (alloc) {
               qty = alloc.allocatedQty;
               sourceLabel = alloc.selected
-                ? `${pkg.name} (+${qty} · ${pct}% QS [${alloc.selectedCount}/${alloc.totalMatched}])`
-                : `${pkg.name} (+${qty} · ${pct}% QS [chưa phân bổ])`;
+                ? `${pkg.name} (+${qty} · Tỷ lệ ${ratio}% QS [${alloc.selectedCount}/${alloc.totalMatched} QN])`
+                : `${pkg.name} (0 · Áp dụng theo tỷ lệ ${ratio}% quân số đơn vị)`;
             } else {
-              qty = baseInt;
+              qty = ratio < 100 ? 0 : Math.floor(rawQty + 1e-9);
             }
+          } else if (ratio < 100) {
+            const selected = hashUnitFloat(`${yr}|${pkg.id}|${norm.itemId}|${person.id}`) < (ratio / 100);
+            qty = selected ? rawQty : 0;
+            sourceLabel = selected
+              ? `${pkg.name} (+${qty} · Áp dụng ${ratio}% QS)`
+              : `${pkg.name} (0 · Áp dụng theo tỷ lệ ${ratio}% quân số đơn vị)`;
           } else {
-            const selected = hashUnitFloat(`${yr}|${pkg.id}|${line.itemId}|${person.id}`) < frac;
+            const baseInt = Math.floor(rawQty + 1e-9);
+            const frac = Math.max(0, rawQty - baseInt);
+            const selected = hashUnitFloat(`${yr}|${pkg.id}|${norm.itemId}|${person.id}`) < frac;
             qty = baseInt + (selected ? 1 : 0);
-            sourceLabel = `${pkg.name} (+${qty} · ${pct}% QS)`;
+            sourceLabel = `${pkg.name} (+${qty} · ${Math.round(rawQty * 100)}% QS)`;
           }
 
           if (qty === 0) {
-            const itemObj = itemsMap ? itemsMap.get(line.itemId) : null;
+            const itemObj = itemsMap ? itemsMap.get(norm.itemId) : null;
             percentageSkipped.push({
-              itemId: line.itemId,
-              itemName: itemObj ? itemObj.name : line.itemId,
+              itemId: norm.itemId,
+              itemName: itemObj ? itemObj.name : norm.itemId,
               pkgName: pkg.name,
-              pct
+              pct: ratio,
+              normQty: rawQty
             });
           }
         }
 
-        if (!itemEntriesMap.has(line.itemId)) {
-          itemEntriesMap.set(line.itemId, {
-            itemId: line.itemId,
+        if (!itemEntriesMap.has(norm.itemId)) {
+          itemEntriesMap.set(norm.itemId, {
+            itemId: norm.itemId,
             baseQty: 0,
+            ratios: [],
             sources: [],
             deltaQty: 0,
             finalQty: 0,
@@ -256,8 +317,9 @@
             overrideReason: ""
           });
         }
-        const agg = itemEntriesMap.get(line.itemId);
+        const agg = itemEntriesMap.get(norm.itemId);
         agg.baseQty += qty;
+        if (!agg.ratios.includes(ratio)) agg.ratios.push(ratio);
         agg.sources.push(sourceLabel);
       }
     }
@@ -274,6 +336,7 @@
           itemEntriesMap.set(adj.itemId, {
             itemId: adj.itemId,
             baseQty: 0,
+            ratios: [100],
             sources: ["Bổ sung ngoài gói"],
             deltaQty: 0,
             finalQty: 0,
@@ -319,6 +382,8 @@
         baseQty: agg.baseQty,
         deltaQty: agg.deltaQty,
         finalQty: agg.finalQty,
+        entitlementRatio: agg.ratios && agg.ratios.length ? agg.ratios[0] : 100,
+        ratios: agg.ratios && agg.ratios.length ? agg.ratios : [100],
         isOverridden: agg.isOverridden,
         overrideReason: agg.overrideReason,
         sources: agg.sources,
@@ -352,6 +417,8 @@
   global.QTRuleEngine = {
     resolvePersonnelClimateZone,
     matchesPackage,
+    normalizeRatio,
+    normalizePackageLine,
     buildCohortAllocation,
     evaluatePersonnelEntitlement
   };

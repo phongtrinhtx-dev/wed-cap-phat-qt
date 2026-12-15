@@ -173,6 +173,51 @@
       }
     });
 
+    // Compute entitlementRatio metadata per issue item for officer verification
+    const itemRatioMap = {};
+    issueItems.forEach((it) => {
+      itemRatioMap[it.id] = { ratios: new Set(), receivedCount: 0, eligibleCount: 0, ratioLabel: "100%", minRatio: 100 };
+    });
+    if (global.QTRuleEngine && people.length > 0) {
+      const allocMap = global.QTRuleEngine.buildCohortAllocation(people, batch.year, {
+        packages: snap.entitlementPackages || [],
+        unitMap,
+        includeDischarged: Boolean(batch.includeDischarged)
+      });
+      people.forEach((p) => {
+        const ev = global.QTRuleEngine.evaluatePersonnelEntitlement(p, batch.year, {
+          packages: snap.entitlementPackages || [],
+          overrides: snap.entitlementOverrides || [],
+          itemsMap,
+          unitMap,
+          allocationMap: allocMap,
+          includeDischarged: Boolean(batch.includeDischarged),
+          getPriceFn: null
+        });
+        const pIssue = (entries[p.id] && entries[p.id].issue) || {};
+        issueItems.forEach((it) => {
+          const rm = itemRatioMap[it.id];
+          const matchedLine = ev.lines.find((l) => l.itemId === it.id);
+          const skippedLine = (ev.percentageSkipped || []).find((x) => x.itemId === it.id);
+          if (matchedLine) {
+            rm.eligibleCount++;
+            (matchedLine.ratios || [matchedLine.entitlementRatio || 100]).forEach((rt) => rm.ratios.add(Number(rt) || 100));
+          } else if (skippedLine) {
+            rm.eligibleCount++;
+            rm.ratios.add(Number(skippedLine.pct) || 100);
+          }
+          if ((Number(pIssue[it.id]) || 0) > 0) {
+            rm.receivedCount++;
+          }
+        });
+      });
+    }
+    Object.values(itemRatioMap).forEach((rm) => {
+      const arr = Array.from(rm.ratios).filter((x) => x > 0).sort((a, b) => a - b);
+      rm.minRatio = arr.length > 0 ? arr[0] : 100;
+      rm.ratioLabel = arr.length === 0 ? "100%" : (arr.length === 1 ? `${arr[0]}%` : `${arr.join("/")}%`);
+    });
+
     return {
       people,
       issueItems,
@@ -182,6 +227,7 @@
       totalRecover,
       sizeGroups,
       noSizeSummary,
+      itemRatioMap,
       totalPages: pageNum
     };
   }
@@ -224,12 +270,19 @@
     const totalItemCols = model.issueItems.length + model.recoverItems.length;
     const fullColspan = 9 + totalItemCols; // TT, Name, Year, Rank, 3 sizes, items..., Sign, Note
 
-    const issueHeadersHtml = model.issueItems.map((it) => `
-      <th class="col-item col-issue" title="${esc(it.code)} - ${esc(it.name)} (${esc(it.unitOfMeasure)})">
+    const issueHeadersHtml = model.issueItems.map((it) => {
+      const rm = model.itemRatioMap && model.itemRatioMap[it.id];
+      const ratioHtml = rm && rm.minRatio < 100
+        ? `<div class="th-item-uom" style="color:var(--warning);font-weight:700;" title="Áp dụng tỷ lệ ${esc(rm.ratioLabel)} quân số (${rm.receivedCount}/${rm.eligibleCount} QN thực nhận)">TL ${esc(rm.ratioLabel)} (${rm.receivedCount}/${rm.eligibleCount} QN)</div>`
+        : "";
+      return `
+      <th class="col-item col-issue" title="${esc(it.code)} - ${esc(it.name)} (${esc(it.unitOfMeasure)})${rm && rm.minRatio < 100 ? ` · Tỷ lệ ${rm.ratioLabel}` : ""}">
         <div class="th-item-name">${esc(it.name)}</div>
         <div class="th-item-uom">(${esc(it.unitOfMeasure)})</div>
+        ${ratioHtml}
       </th>
-    `).join("");
+    `;
+    }).join("");
 
     const recoverHeadersHtml = model.recoverItems.map((it, idx) => `
       <th class="col-item col-recover ${idx === 0 ? "col-recover-start" : ""}" title="THU HỒI: ${esc(it.code)} - ${esc(it.name)}">
@@ -604,7 +657,10 @@
     const itemsMap = new Map(snap.items.map((i) => [i.id, i]));
     const entries = batch.entries || {};
     const issueIds = batch.issueItemIds || [];
-    const allocationMap = global.QTRuleEngine.buildCohortAllocation(snap.personnel || [], batch.year, {
+    const batchPersonnel = (batch.personnelIds || [])
+      .map((pid) => snap.personnel.find((x) => x.id === pid))
+      .filter(Boolean);
+    const allocationMap = global.QTRuleEngine.buildCohortAllocation(batchPersonnel, batch.year, {
       packages: snap.entitlementPackages || [],
       unitMap,
       includeDischarged: Boolean(batch.includeDischarged)

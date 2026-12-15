@@ -49,9 +49,10 @@
       selectedId: sortedItems.length > 0 ? sortedItems[0].id : ""
     };
 
+    const controlsStyle = cfg.showRatio ? 'style="grid-template-columns:1.45fr 0.8fr 86px 92px auto;"' : "";
     host.innerHTML = `
       <div class="item-picker">
-        <div class="item-picker-controls">
+        <div class="item-picker-controls" ${controlsStyle}>
           <input type="search" id="${cfg.prefix}-search" class="input"
             placeholder="🔍 Tìm tên hoặc mã MH (VD: ao am, giay da, K08)..." autocomplete="off" />
           <select id="${cfg.prefix}-grp" class="select" title="Lọc theo nhóm cỡ số">
@@ -59,7 +60,13 @@
             ${sizeGroups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("")}
           </select>
           <input id="${cfg.prefix}-qty" type="number" min="0.01" step="any" value="1" class="input"
-            title="Nhập số nguyên hoặc số thập phân (VD: 0.5 = 50% quân số)" style="text-align:right;" />
+            title="Định mức số lượng / người / năm" style="text-align:right;" />
+          ${cfg.showRatio ? `
+          <div style="display:flex;align-items:center;gap:4px;">
+            <input id="${cfg.prefix}-ratio" type="number" min="1" max="100" step="1" value="100" class="input"
+              title="Tỷ lệ % quân số được hưởng (1-100%)" style="width:68px;text-align:right;" />
+            <span class="hint-text" style="font-weight:600;">%</span>
+          </div>` : ""}
           <button type="button" class="btn btn-primary btn-sm" id="${cfg.prefix}-add-btn">${esc(cfg.addLabel || "+ Thêm vào gói")}</button>
         </div>
         <div class="item-picker-meta">
@@ -73,6 +80,7 @@
     const searchEl = document.getElementById(`${cfg.prefix}-search`);
     const grpEl = document.getElementById(`${cfg.prefix}-grp`);
     const qtyEl = document.getElementById(`${cfg.prefix}-qty`);
+    const ratioEl = cfg.showRatio ? document.getElementById(`${cfg.prefix}-ratio`) : null;
     const addBtn = document.getElementById(`${cfg.prefix}-add-btn`);
     const statusEl = document.getElementById(`${cfg.prefix}-status`);
     const listEl = document.getElementById(`${cfg.prefix}-list`);
@@ -95,10 +103,16 @@
         : 1;
     };
 
+    const readRatio = () => {
+      if (!ratioEl) return 100;
+      const raw = Number(ratioEl.value);
+      return Number.isFinite(raw) ? Math.min(100, Math.max(1, Math.round(raw * 100) / 100)) : 100;
+    };
+
     const triggerAdd = (itemId) => {
       const targetId = itemId || state.selectedId;
       if (!targetId) return;
-      cfg.onAdd(targetId, readQty());
+      cfg.onAdd(targetId, readQty(), readRatio());
       renderList();
     };
 
@@ -126,14 +140,19 @@
         const isSel = it.id === state.selectedId;
         const pr = global.QTDB.getCurrentItemPrice(it.id, `${targetYear}-12-31`);
         const priceStr = pr ? formatMoney(pr.unitPrice) : "Chưa có giá";
-        const inPkgQty = existingMap.get(it.id);
+        const inPkgEntry = existingMap.get(it.id);
+        const inPkgBadge = inPkgEntry
+          ? (typeof inPkgEntry === "object"
+            ? `<span class="badge badge-green" style="margin-left:4px;">Đã có ×${inPkgEntry.quantity} · ${inPkgEntry.entitlementRatio}%</span>`
+            : `<span class="badge badge-green" style="margin-left:4px;">Đã có ×${inPkgEntry}</span>`)
+          : "";
         return `
           <div class="item-picker-row${isSel ? " selected" : ""}" data-pick-id="${esc(it.id)}" role="option" aria-selected="${isSel}">
             <div class="item-picker-info">
               <div class="item-picker-name">
                 ${esc(it.name)}
                 <span class="font-mono hint-text">(${esc(it.code)})</span>
-                ${inPkgQty ? `<span class="badge badge-green" style="margin-left:4px;">Đã có ×${inPkgQty}</span>` : ""}
+                ${inPkgBadge}
               </div>
               <div class="item-picker-sub">${esc(it.unitOfMeasure)} · ${esc(it.sizeGroup)} · ${esc(it.classification)} · Giá: ${esc(priceStr)}</div>
             </div>
@@ -392,8 +411,11 @@
           <td class="text-right"><strong>${formatMoney(ev.totalEstimatedCost)}</strong></td>
           <td>
             ${ev.hasOverrides
-              ? '<span class="badge badge-amber">Đã hiệu chỉnh tay</span>'
-              : '<span class="badge badge-green">Tự động</span>'}
+          ? '<span class="badge badge-amber">Đã hiệu chỉnh tay</span>'
+          : '<span class="badge badge-green">Tự động</span>'}
+            ${(ev.lines.some((l) => (l.entitlementRatio || 100) < 100) || (ev.percentageSkipped && ev.percentageSkipped.length > 0))
+              ? '<div class="hint-text" style="color:var(--warning);font-weight:500;margin-top:2px;">Có mặt hàng tỷ lệ &lt;100% QS</div>'
+              : ""}
           </td>
           <td class="td-actions">
             <button class="btn btn-primary btn-sm" data-action="edit-entitlement" data-id="${esc(p.id)}">Chi tiết &amp; Hiệu chỉnh</button>
@@ -541,8 +563,8 @@
 
     const pctSkippedHtml = (ev.percentageSkipped && ev.percentageSkipped.length > 0)
       ? `<div class="hint-text" style="margin-top:6px;padding:6px 10px;background:var(--warning-soft);border-radius:6px;">
-          <strong>Định mức theo % quân số (chưa phân bổ cho cá nhân này):</strong>
-          ${ev.percentageSkipped.map((x) => `${esc(x.itemName)} (${x.pct}% QS)`).join(", ")}
+          <strong>Định mức tỷ lệ &lt;100% QS (chưa phân bổ cá nhân này):</strong>
+          ${ev.percentageSkipped.map((x) => `${esc(x.itemName)} — Áp dụng theo tỷ lệ ${x.pct}% quân số đơn vị`).join("; ")}
         </div>`
       : "";
 
@@ -614,8 +636,8 @@
               <thead><tr><th>Thời gian</th><th>Hành động</th><th>Mặt hàng</th><th>SL cũ → mới</th><th>Lý do</th></tr></thead>
               <tbody>
                 ${personHistory.map((h) => {
-                  const it = itemsMap.get(h.itemId);
-                  return `
+        const it = itemsMap.get(h.itemId);
+        return `
                     <tr>
                       <td class="hint-text">${new Date(h.timestamp).toLocaleString("vi-VN")}</td>
                       <td><span class="badge badge-neutral">${esc(h.actionType)}</span></td>
@@ -624,7 +646,7 @@
                       <td>${esc(h.reason)}</td>
                     </tr>
                   `;
-                }).join("")}
+      }).join("")}
               </tbody>
             </table>
           </div>
@@ -763,17 +785,23 @@
         global.QTRuleEngine.matchesPackage(pkg, per, pkg.year, unitMap).matched
       ).length;
 
-      const pkgCost = (pkg.items || []).reduce((s, line) => {
-        const pr = global.QTDB.getCurrentItemPrice(line.itemId, `${pkg.year}-12-31`);
-        return s + (Number(line.quantity) || 0) * (pr ? Number(pr.unitPrice) || 0 : 0);
+      const pkgCost = (pkg.items || []).reduce((s, rawLine) => {
+        const norm = global.QTRuleEngine.normalizePackageLine(rawLine);
+        if (!norm) return s;
+        const pr = global.QTDB.getCurrentItemPrice(norm.itemId, `${pkg.year}-12-31`);
+        return s + norm.quantity * (norm.entitlementRatio / 100) * (pr ? Number(pr.unitPrice) || 0 : 0);
       }, 0);
 
-      const itemPreview = (pkg.items || []).slice(0, 3).map((l) => {
-        const it = itemsMap.get(l.itemId);
-        const q = Number(l.quantity) || 0;
-        const pctTag = Math.abs(q - Math.round(q)) > 1e-6 ? ` · ${Math.round(q * 100)}% QS` : "";
-        return `${it ? it.name : l.itemId} (×${q}${pctTag})`;
-      }).join(", ") + ((pkg.items || []).length > 3 ? `, +${pkg.items.length - 3} mục nữa` : "");
+      const itemBadges = (pkg.items || []).slice(0, 4).map((rawLine) => {
+        const norm = global.QTRuleEngine.normalizePackageLine(rawLine);
+        if (!norm) return "";
+        const it = itemsMap.get(norm.itemId);
+        const uom = it ? it.unitOfMeasure : "ĐV";
+        const ratioBadge = norm.entitlementRatio < 100
+          ? `<span class="badge badge-amber" style="margin-left:3px;">${norm.quantity} ${esc(uom)}/năm · ${norm.entitlementRatio}% QS</span>`
+          : `<span class="badge badge-neutral" style="margin-left:3px;">${norm.quantity} ${esc(uom)}/năm · 100% QS</span>`;
+        return `<div style="margin-bottom:2px;"><span>${esc(it ? it.name : norm.itemId)}</span>${ratioBadge}</div>`;
+      }).join("") + ((pkg.items || []).length > 4 ? `<div class="hint-text">+${pkg.items.length - 4} mặt hàng nữa</div>` : "");
 
       return `
         <tr>
@@ -791,7 +819,7 @@
           </td>
           <td>
             <div><strong>${(pkg.items || []).length}</strong> mặt hàng</div>
-            <div class="hint-text">${esc(itemPreview)}</div>
+            <div style="font-size:12px;margin-top:3px;">${itemBadges}</div>
           </td>
           <td class="text-right"><strong>${formatMoney(pkgCost)}</strong></td>
           <td><strong>${matchedCnt}</strong> QN</td>
@@ -942,7 +970,9 @@
     const isEdit = Boolean(pkg);
     const snap = global.QTDB.getSnapshot();
     const cond = (pkg && pkg.conditions) || {};
-    const workingItems = JSON.parse(JSON.stringify((pkg && pkg.items) || []));
+    const workingItems = ((pkg && pkg.items) || [])
+      .map((l) => global.QTRuleEngine.normalizePackageLine(l))
+      .filter(Boolean);
     const itemsMap = new Map(snap.items.map((i) => [i.id, i]));
 
     const checkboxGroup = (name, values, selectedArr) => {
@@ -958,17 +988,8 @@
     const timeOpts = C.TIME_RULES.map((t) => `<option value="${esc(t.value)}" ${(cond.timeRule || "ALL") === t.value ? "selected" : ""}>${esc(t.label)}</option>`).join("");
     const pkgTypeOpts = C.PACKAGE_TYPES.map((t) => `<option value="${esc(t.value)}" ${(pkg ? pkg.packageType : "BASE") === t.value ? "selected" : ""}>${esc(t.label)}</option>`).join("");
 
-    function formatQtyRuleHint(qty) {
-      const q = Number(qty) || 0;
-      if (q <= 0) return "";
-      const isFrac = Math.abs(q - Math.round(q)) > 1e-6;
-      if (!isFrac) return "";
-      if (q < 1) {
-        return `<div class="hint-text" style="color:var(--warning);font-weight:600;">${Math.round(q * 100)}% quân số hưởng</div>`;
-      }
-      const baseInt = Math.floor(q + 1e-9);
-      const fracPct = Math.round((q - baseInt) * 100);
-      return `<div class="hint-text" style="color:var(--warning);font-weight:600;">${baseInt}/người + ${fracPct}% QS thêm 1</div>`;
+    function calcLineAvgCost(unitPrice, qty, ratio) {
+      return (Number(unitPrice) || 0) * (Number(qty) || 0) * ((Number(ratio) || 100) / 100);
     }
 
     function renderPackageItems() {
@@ -982,22 +1003,32 @@
         const pr = global.QTDB.getCurrentItemPrice(line.itemId, `${yearVal}-12-31`);
         const unitPrice = pr ? Number(pr.unitPrice) || 0 : 0;
         const qtyNum = Number(line.quantity) || 0;
-        const subTotal = unitPrice * qtyNum;
+        const ratioNum = global.QTRuleEngine.normalizeRatio(line.entitlementRatio);
+        line.entitlementRatio = ratioNum;
+        const subTotal = calcLineAvgCost(unitPrice, qtyNum, ratioNum);
         total += subTotal;
         return `
           <tr>
             <td><strong>${it ? esc(it.name) : esc(line.itemId)}</strong> <span class="hint-text font-mono">${it ? esc(it.code) : ""}</span></td>
             <td>${it ? esc(it.unitOfMeasure) : ""}</td>
-            <td style="width:135px;">
-              <input type="number" min="0.01" step="any" class="input" style="width:92px;text-align:right;" data-pk-qty="${idx}" value="${line.quantity}" />
-              <div data-pk-hint="${idx}">${formatQtyRuleHint(qtyNum)}</div>
+            <td style="width:120px;">
+              <input type="number" min="0.01" step="any" class="input" style="width:92px;text-align:right;" data-pk-qty="${idx}" value="${qtyNum}" />
             </td>
-            <td class="text-right" data-pk-sub="${idx}">${formatMoney(subTotal)}</td>
+            <td style="width:128px;">
+              <div style="display:flex;align-items:center;gap:4px;">
+                <input type="number" min="1" max="100" step="1" class="input" style="width:76px;text-align:right;" data-pk-ratio="${idx}" value="${ratioNum}" />
+                <span class="hint-text" style="font-weight:600;">%</span>
+              </div>
+            </td>
+            <td class="text-right">
+              <div data-pk-sub="${idx}" style="font-weight:600;">${formatMoney(subTotal)}</div>
+              <div class="hint-text" style="font-size:11px;">${formatMoney(unitPrice)} × ${qtyNum} × ${ratioNum}%</div>
+            </td>
             <td><input class="input" style="width:100%;" data-pk-note="${idx}" placeholder="Ghi chú..." value="${esc(line.note || "")}" /></td>
             <td class="td-actions"><button type="button" class="btn btn-soft-danger btn-sm" data-pk-del="${idx}">Xóa</button></td>
           </tr>
         `;
-      }).join("") || `<tr><td colspan="6" class="empty-state">Chưa có mặt hàng nào trong gói. Hãy thêm ở phía dưới.</td></tr>`;
+      }).join("") || `<tr><td colspan="7" class="empty-state">Chưa có mặt hàng nào trong gói. Hãy thêm ở phía dưới.</td></tr>`;
 
       if (totalEl) totalEl.textContent = formatMoney(total);
 
@@ -1007,12 +1038,15 @@
           const pr = global.QTDB.getCurrentItemPrice(line.itemId, `${yearVal}-12-31`);
           const unitPrice = pr ? Number(pr.unitPrice) || 0 : 0;
           const q = Number(line.quantity) || 0;
-          const sub = unitPrice * q;
+          const r = global.QTRuleEngine.normalizeRatio(line.entitlementRatio);
+          const sub = calcLineAvgCost(unitPrice, q, r);
           running += sub;
           const subEl = tbody.querySelector(`[data-pk-sub="${i}"]`);
-          if (subEl) subEl.textContent = formatMoney(sub);
-          const hintEl = tbody.querySelector(`[data-pk-hint="${i}"]`);
-          if (hintEl) hintEl.innerHTML = formatQtyRuleHint(q);
+          if (subEl) {
+            subEl.textContent = formatMoney(sub);
+            const formulaEl = subEl.nextElementSibling;
+            if (formulaEl) formulaEl.textContent = `${formatMoney(unitPrice)} × ${q} × ${r}%`;
+          }
         });
         if (totalEl) totalEl.textContent = formatMoney(running);
       };
@@ -1032,6 +1066,21 @@
           workingItems[idx].quantity = (Number.isFinite(raw) && raw > 0)
             ? Math.max(0.01, Math.round(raw * 10000) / 10000)
             : 1;
+          renderPackageItems();
+        });
+      });
+      tbody.querySelectorAll("[data-pk-ratio]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          const idx = Number(inp.dataset.pkRatio);
+          const raw = Number(inp.value);
+          if (Number.isFinite(raw) && raw >= 1 && raw <= 100) {
+            workingItems[idx].entitlementRatio = Math.round(raw * 100) / 100;
+            updateTotalsInPlace();
+          }
+        });
+        inp.addEventListener("change", () => {
+          const idx = Number(inp.dataset.pkRatio);
+          workingItems[idx].entitlementRatio = global.QTRuleEngine.normalizeRatio(inp.value);
           renderPackageItems();
         });
       });
@@ -1112,13 +1161,13 @@
           </div>
 
           <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-            <span>Danh sách Mặt hàng &amp; Định mức / năm <small class="hint-text" style="font-weight:400;">(Nhập số thập phân VD 0.5 để tính 50% tổng quân số áp dụng)</small></span>
-            <span>Dự toán / người: <strong id="pk-est-total">0 đ</strong></span>
+            <span>Danh sách Mặt hàng &amp; Định mức / năm</span>
+            <span>Dự toán / người (Đơn giá × Định mức × Tỷ lệ % / 100): <strong id="pk-est-total">0 đ</strong></span>
           </div>
           <div class="form-field full">
             <div class="table-wrap" style="border:1px solid var(--border);border-radius:6px;">
               <table>
-                <thead><tr><th>Mặt hàng</th><th>ĐVT</th><th>SL/năm (hoặc tỷ lệ)</th><th class="text-right">Thành tiền</th><th>Ghi chú</th><th></th></tr></thead>
+                <thead><tr><th>Mặt hàng</th><th>ĐVT</th><th>Định mức / người / năm</th><th>Tỷ lệ QS hưởng (%)</th><th class="text-right">Thành tiền</th><th>Ghi chú</th><th></th></tr></thead>
                 <tbody id="pk-items-tbody"></tbody>
               </table>
             </div>
@@ -1157,13 +1206,19 @@
         pkgPicker = mountSearchableItemPicker({
           hostId: "pk-item-picker-host",
           prefix: "pk-pick",
+          showRatio: true,
           addLabel: "+ Thêm vào gói",
           getYear: () => Number(document.getElementById("pk-year").value) || viewState.targetYear,
-          getExistingQtyMap: () => new Map(workingItems.map((x) => [x.itemId, x.quantity])),
-          onAdd: (itemId, qty) => {
+          getExistingQtyMap: () => new Map(workingItems.map((x) => [x.itemId, { quantity: x.quantity, entitlementRatio: x.entitlementRatio || 100 }])),
+          onAdd: (itemId, qty, ratio) => {
+            const normRatio = global.QTRuleEngine.normalizeRatio(ratio);
             const exist = workingItems.find((x) => x.itemId === itemId);
-            if (exist) exist.quantity = Math.round((exist.quantity + qty) * 10000) / 10000;
-            else workingItems.push({ itemId, quantity: qty, note: "" });
+            if (exist) {
+              exist.quantity = Math.round((exist.quantity + qty) * 10000) / 10000;
+              exist.entitlementRatio = normRatio;
+            } else {
+              workingItems.push({ itemId, quantity: qty, entitlementRatio: normRatio, note: "" });
+            }
             refreshAllPkgUi();
           }
         });

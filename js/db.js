@@ -307,6 +307,31 @@
         state.cache.meta.phase5SeedInitialized = true;
         dirty = true;
       }
+      // Backward compatibility migration: ensure every package item has explicit entitlementRatio (1..100)
+      if (Array.isArray(state.cache.entitlementPackages)) {
+        state.cache.entitlementPackages.forEach((pkg) => {
+          if (!Array.isArray(pkg.items)) return;
+          let pkgChanged = false;
+          const nextItems = pkg.items.map((rawLine) => {
+            const norm = normalizePkgItemLine(rawLine);
+            if (!norm) return rawLine;
+            if (
+              rawLine.entitlementRatio === undefined ||
+              rawLine.entitlementRatio === null ||
+              rawLine.entitlementRatio === "" ||
+              Number(rawLine.quantity) !== norm.quantity ||
+              Number(rawLine.entitlementRatio) !== norm.entitlementRatio
+            ) {
+              pkgChanged = true;
+            }
+            return norm;
+          });
+          if (pkgChanged) {
+            pkg.items = nextItems;
+            dirty = true;
+          }
+        });
+      }
       if (dirty) {
         state.cache.meta.schemaVersion = C.SCHEMA_VERSION;
         await syncAllToStorage();
@@ -699,6 +724,37 @@
     await saveMetaKey("lastUpdated", nowIso());
   }
 
+  function normalizePkgItemLine(raw) {
+    if (!raw || !raw.itemId) return null;
+    if (global.QTRuleEngine && global.QTRuleEngine.normalizePackageLine) {
+      return global.QTRuleEngine.normalizePackageLine(raw);
+    }
+    const hasRatio = raw.entitlementRatio !== undefined && raw.entitlementRatio !== null && raw.entitlementRatio !== "";
+    let quantity = Number(raw.quantity) || 0;
+    let entitlementRatio = 100;
+    if (hasRatio) {
+      const r = Number(raw.entitlementRatio);
+      entitlementRatio = Number.isFinite(r) ? Math.min(100, Math.max(1, Math.round(r * 100) / 100)) : 100;
+    } else if (quantity > 0 && quantity < 1) {
+      entitlementRatio = Math.min(100, Math.max(1, Math.round(quantity * 100)));
+      quantity = 1;
+    }
+    return {
+      itemId: String(raw.itemId),
+      quantity,
+      entitlementRatio,
+      note: String(raw.note || "").trim()
+    };
+  }
+
+  function normalizePackageRecord(pkg) {
+    if (!pkg || typeof pkg !== "object") return pkg;
+    const items = Array.isArray(pkg.items)
+      ? pkg.items.map(normalizePkgItemLine).filter((x) => x && x.quantity > 0)
+      : [];
+    return Object.assign({}, pkg, { items });
+  }
+
   // --- CRUD: Entitlement Packages, Overrides & History ---
   async function saveEntitlementPackage(payload) {
     const year = parseInt(payload.year, 10);
@@ -719,12 +775,8 @@
 
     const items = Array.isArray(payload.items)
       ? payload.items
-          .filter((x) => x.itemId && Number(x.quantity) > 0)
-          .map((x) => ({
-            itemId: String(x.itemId),
-            quantity: Number(x.quantity),
-            note: String(x.note || "").trim()
-          }))
+          .map(normalizePkgItemLine)
+          .filter((x) => x && x.itemId && x.quantity > 0)
       : [];
 
     if (items.length === 0) {
@@ -1088,7 +1140,8 @@
       // Sync entitlement quantities for non-manual issue cells
       if (global.QTRuleEngine && Array.isArray(batch.issueItemIds)) {
         const issueIds = batch.issueItemIds;
-        const allocationMap = global.QTRuleEngine.buildCohortAllocation(state.cache.personnel || [], batch.year, {
+        const batchPersonnel = pids.map((id) => personnelMap.get(id)).filter(Boolean);
+        const allocationMap = global.QTRuleEngine.buildCohortAllocation(batchPersonnel, batch.year, {
           packages: state.cache.entitlementPackages || [],
           unitMap,
           includeDischarged: Boolean(batch.includeDischarged)
@@ -1199,13 +1252,13 @@
         : null,
       appendix3: global.QTUIBudget
         ? global.QTUIBudget.computeAppendix3Model(
-            frozenData,
-            year,
-            unitScopeId,
-            true,
-            { rowMode: "grouped", classification: "ALL", targetGroup: "ALL", gender: "ALL", sizeView: "all", includeDischarged: false, search: "" },
-            frozenData.budgetPlan
-          )
+          frozenData,
+          year,
+          unitScopeId,
+          true,
+          { rowMode: "grouped", classification: "ALL", targetGroup: "ALL", gender: "ALL", sizeView: "all", includeDischarged: false, search: "" },
+          frozenData.budgetPlan
+        )
         : null
     };
 
@@ -1284,7 +1337,9 @@
     }
 
     const itemPrices = Array.isArray(data.itemPrices) ? data.itemPrices : [];
-    const entitlementPackages = Array.isArray(data.entitlementPackages) ? data.entitlementPackages : [];
+    const entitlementPackages = Array.isArray(data.entitlementPackages)
+      ? data.entitlementPackages.map(normalizePackageRecord)
+      : [];
     const entitlementOverrides = Array.isArray(data.entitlementOverrides) ? data.entitlementOverrides : [];
     const entitlementHistory = Array.isArray(data.entitlementHistory) ? data.entitlementHistory : [];
     const distributionBatches = Array.isArray(data.distributionBatches) ? data.distributionBatches : [];

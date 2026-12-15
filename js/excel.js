@@ -579,12 +579,17 @@
       });
 
     const pkgRows = [
-      ["Năm", "Mã gói", "Tên gói tiêu chuẩn", "Loại gói", "Ưu tiên", "Nhóm cấp bậc", "Đối tượng", "Giới tính", "Vùng khí hậu", "Mốc thời gian", "Mã mặt hàng", "Tên mặt hàng", "Định mức/năm"]
+      ["Năm", "Mã gói", "Tên gói tiêu chuẩn", "Loại gói", "Ưu tiên", "Nhóm cấp bậc", "Đối tượng", "Giới tính", "Vùng khí hậu", "Mốc thời gian", "Mã mặt hàng", "Tên mặt hàng", "Định mức/năm", "Tỷ lệ bảo đảm (%)", "Định mức BQ/người"]
     ];
     (snap.entitlementPackages || []).forEach((pkg) => {
       const c = pkg.conditions || {};
-      (pkg.items || []).forEach((line) => {
+      (pkg.items || []).forEach((rawLine) => {
+        const line = global.QTRuleEngine && global.QTRuleEngine.normalizePackageLine
+          ? global.QTRuleEngine.normalizePackageLine(rawLine)
+          : { itemId: rawLine.itemId, quantity: Number(rawLine.quantity) || 0, entitlementRatio: Number(rawLine.entitlementRatio) || 100 };
+        if (!line) return;
         const it = itemMap.get(line.itemId);
+        const avgNorm = Math.round(line.quantity * (line.entitlementRatio / 100) * 10000) / 10000;
         pkgRows.push([
           Number(pkg.year),
           pkg.code,
@@ -598,7 +603,9 @@
           c.timeRule || "ALL",
           it ? it.code : line.itemId,
           it ? it.name : "",
-          Number(line.quantity) || 0
+          line.quantity,
+          line.entitlementRatio,
+          avgNorm
         ]);
       });
     });
@@ -606,7 +613,7 @@
     const persMap = new Map(snap.personnel.map((p) => [p.id, p]));
     const activeYear = (snap.meta && snap.meta.activeEntitlementYear) || 2026;
     const tcRows = [
-      ["Năm", "Mã đơn vị", "Đơn vị", "Họ và tên", "Cấp bậc", "Đối tượng", "Vùng khí hậu", "Gói áp dụng", "Mã mặt hàng", "Tên mặt hàng", "ĐVT", "Định mức gốc", "Thực hưởng", "Chênh lệch", "Đơn giá (đồng)", "Thành tiền (đồng)", "Lý do ngoại lệ"]
+      ["Năm", "Mã đơn vị", "Đơn vị", "Họ và tên", "Cấp bậc", "Đối tượng", "Vùng khí hậu", "Gói áp dụng", "Mã mặt hàng", "Tên mặt hàng", "ĐVT", "Tỷ lệ bảo đảm (%)", "Định mức gốc", "Thực hưởng", "Chênh lệch", "Đơn giá (đồng)", "Thành tiền (đồng)", "Lý do ngoại lệ"]
     ];
     if (global.QTRuleEngine) {
       const ctx = {
@@ -639,6 +646,7 @@
               l.item ? l.item.code : l.itemId,
               l.item ? l.item.name : "",
               l.item ? l.item.unitOfMeasure : "",
+              l.entitlementRatio || 100,
               l.baseQty,
               l.finalQty,
               l.deltaQty,
@@ -935,7 +943,9 @@
         h6[itemStartCol] = cCell("CẤP PHÁT", 13);
         merges.push(`${colLetters(itemStartCol)}6:${colLetters(itemStartCol + issueItems.length - 1)}6`);
         issueItems.forEach((it, idx) => {
-          h7[itemStartCol + idx] = cCell(`${it.name}\n(${it.unitOfMeasure})`, 13);
+          const rm = model.itemRatioMap && model.itemRatioMap[it.id];
+          const ratioTxt = rm && rm.minRatio < 100 ? `\n[TL ${rm.ratioLabel}: ${rm.receivedCount}/${rm.eligibleCount} QN]` : "";
+          h7[itemStartCol + idx] = cCell(`${it.name}\n(${it.unitOfMeasure})${ratioTxt}`, 13);
         });
       }
       if (recoverItems.length > 0) {
@@ -1163,26 +1173,28 @@
 
     // Sheet 2: Standalone Size Summary
     const szRows = [
-      [cCell("Nhóm", 1), cCell("Tên quân trang", 1), cCell("ĐVT", 1), ...allSizeCols.map((s) => cCell(s, 1)), cCell("Cộng", 1)]
+      [cCell("Nhóm", 1), cCell("Tên quân trang", 1), cCell("ĐVT", 1), cCell("Tỷ lệ BĐ (%)", 1), ...allSizeCols.map((s) => cCell(s, 1)), cCell("Cộng", 1)]
     ];
     model.sizeGroups.forEach((grp) => {
       grp.rows.forEach((r) => {
         const rn = szRows.length + 1;
+        const rm = model.itemRatioMap && model.itemRatioMap[r.item.id];
         szRows.push([
           cCell(grp.label, 17),
           cCell(r.item.name, 5),
           cCell(r.item.unitOfMeasure, 6),
+          cCell(rm ? rm.ratioLabel : "100%", 6),
           ...allSizeCols.map((sz) => cCell(r.counts[sz] || 0, 7)),
-          cCell(r.total, 11, `SUM(${colLetters(3)}${rn}:${colLetters(3 + allSizeCols.length - 1)}${rn})`)
+          cCell(r.total, 11, `SUM(${colLetters(4)}${rn}:${colLetters(4 + allSizeCols.length - 1)}${rn})`)
         ]);
       });
     });
 
-    const dsColWidths = [5, 22, 9, 9, 8, 8, 7, ...issueItems.map(() => 11), ...recoverItems.map(() => 11), 12, 18];
+    const dsColWidths = [5, 22, 9, 9, 8, 8, 7, ...issueItems.map(() => 13), ...recoverItems.map(() => 11), 12, 18];
 
     return createWorkbookBlob([
       { name: "DanhSachCapPhat", rows: dsRows, merges, cols: dsColWidths, landscape: true },
-      { name: "TongHopCoSo", rows: szRows, cols: [10, 24, 8, ...allSizeCols.map(() => 5), 9], landscape: true }
+      { name: "TongHopCoSo", rows: szRows, cols: [10, 24, 8, 12, ...allSizeCols.map(() => 5), 9], landscape: true }
     ]);
   }
 
@@ -1325,10 +1337,10 @@
     const allSizeCols = [...uCols, ...sCols, ...hCols];
 
     const colIdx = {
-      tt: 0, code: 1, name: 2, uom: 3, form: 4,
-      ql: 5, qt: 6,
-      sizeStart: 7,
-      sizeEnd: 7 + allSizeCols.length - 1
+      tt: 0, code: 1, name: 2, uom: 3, form: 4, ratio: 5,
+      ql: 6, qt: 7,
+      sizeStart: 8,
+      sizeEnd: 8 + allSizeCols.length - 1
     };
     const dStart = colIdx.sizeEnd + 1;
     colIdx.demandTotal = dStart;
@@ -1365,7 +1377,7 @@
     const hA = new Array(p3TotalCols).fill(cCell("", 2));
     const hB = new Array(p3TotalCols).fill(cCell("", 2));
     const hC = new Array(p3TotalCols).fill(cCell("", 2));
-    ["TT", "Mã MH", "MẶT HÀNG", "ĐVT", "Hình thức / Đối tượng"].forEach((lbl, idx) => {
+    ["TT", "Mã MH", "MẶT HÀNG", "ĐVT", "Hình thức / Đối tượng", "Tỷ lệ bảo đảm (%)"].forEach((lbl, idx) => {
       hA[idx] = cCell(lbl, 2);
       p3Merges.push(`${colLetters(idx)}3:${colLetters(idx)}5`);
     });
@@ -1430,6 +1442,7 @@
         cCell(r.item.name, 5),
         cCell(r.item.unitOfMeasure, 6),
         cCell(r.targetLabel && r.targetLabel !== "Tổng hợp" ? `${r.formLabel} · ${r.targetLabel}` : r.formLabel, 6),
+        cCell(r.ratioLabel || "100%", 6),
         cCell(r.qlNotified, 7),
         cCell(r.qtAssured, 7),
         ...allSizeCols.map((sz) => cCell(r.sizeCounts[sz] || 0, 7)),
@@ -1455,7 +1468,7 @@
     const t = app3.totals;
     if (app3.rows.length > 0) {
       const totRow = [
-        cCell("TỔNG CỘNG", 11), cCell("", 11), cCell("", 11), cCell("", 11), cCell("", 11)
+        cCell("TỔNG CỘNG", 11), cCell("", 11), cCell("", 11), cCell("", 11), cCell("", 11), cCell("", 11)
       ];
       const pushSumCol = (c, cached, isDec) => {
         const cL = colLetters(c);
@@ -1482,7 +1495,7 @@
 
       const totRn = p3Rows.length + 1;
       p3Rows.push(totRow);
-      p3Merges.push(`A${totRn}:E${totRn}`);
+      p3Merges.push(`A${totRn}:F${totRn}`);
     }
 
     // Signature block on Sheet 2
@@ -1498,7 +1511,7 @@
     p3Rows.push(p3Sig1, p3Sig2);
 
     const p1Cols = [7, 42, 16, 16, 16, 26];
-    const p3Cols = [5, 13, 24, 7, 16, 10, 10, ...allSizeCols.map(() => 5), 10, 9, 9, 9, 8, 8, 9, 10, 10, 11, 13, 13, 13, 13, 14];
+    const p3Cols = [5, 13, 24, 7, 16, 12, 10, 10, ...allSizeCols.map(() => 5), 10, 9, 9, 9, 8, 8, 9, 10, 10, 11, 13, 13, 13, 13, 14];
 
     return createWorkbookBlob([
       { name: "PhuLuc_I_QuanSo_BepAn", rows: p1Rows, merges: p1Merges, cols: p1Cols, landscape: true },

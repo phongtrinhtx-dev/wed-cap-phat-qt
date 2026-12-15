@@ -865,9 +865,15 @@
     const unitsMap = new Map((snap.units || []).map((u) => [u.id, u]));
     const itemsMap = new Map((snap.items || []).map((i) => [i.id, i]));
     const scoped = getScopedPersonnel(snap, unitScopeId, includeSubUnits);
-    const eligiblePeople = opts.includeDischarged
+    const baseEligible = opts.includeDischarged
       ? scoped
       : scoped.filter((p) => p.status !== "Ra quân/Xuất ngũ");
+    const eligiblePeople = baseEligible.filter((p) => {
+      const tg = mapTargetGroup(p.category);
+      if (opts.targetGroup !== "ALL" && tg !== opts.targetGroup) return false;
+      if (opts.gender !== "ALL" && p.gender !== opts.gender) return false;
+      return true;
+    });
 
     const evalContext = {
       packages: snap.entitlementPackages || [],
@@ -887,8 +893,6 @@
 
     eligiblePeople.forEach((p) => {
       const tg = mapTargetGroup(p.category);
-      if (opts.targetGroup !== "ALL" && tg !== opts.targetGroup) return;
-      if (opts.gender !== "ALL" && p.gender !== opts.gender) return;
 
       const ev = global.QTRuleEngine.evaluatePersonnelEntitlement(p, Y, evalContext);
       ev.lines.forEach((line) => {
@@ -909,6 +913,7 @@
             formLabel: opts.rowMode === "split" ? form : item.classification,
             targetLabel: opts.rowMode === "split" ? `${mapTargetLabel(tg)} (${p.gender})` : "Tổng hợp",
             hasTailorInGroup: false,
+            ratioSet: new Set(),
             personSet: new Set(),
             sizeCounts: {},
             demandTotal: 0,
@@ -923,6 +928,7 @@
 
         const row = rowMap.get(rowKey);
         if (form === "Đo may") row.hasTailorInGroup = true;
+        (line.ratios || [line.entitlementRatio || 100]).forEach((rt) => row.ratioSet.add(Number(rt) || 100));
         row.personSet.add(p.id);
         row.demandTotal += line.finalQty;
         if (tg === "SQ_QNCN") row.demandSqQncn += line.finalQty;
@@ -975,9 +981,15 @@
         const amountCash = cashQty * pK;
         const amountProposed = (inKindQty + cashQty) * pK;
 
+        const ratiosArr = Array.from(r.ratioSet || []).filter((x) => x > 0).sort((a, b) => a - b);
+        const ratioNumeric = ratiosArr.length === 1 ? ratiosArr[0] : (ratiosArr.length > 0 ? Math.min(...ratiosArr) : 100);
+        const ratioLabel = ratiosArr.length === 0 ? "100%" : (ratiosArr.length === 1 ? `${ratiosArr[0]}%` : `${ratiosArr.join("/")}%`);
+
         return Object.assign({}, r, {
           qtAssured,
           qlNotified,
+          ratioNumeric,
+          ratioLabel,
           stockQty,
           cashQty,
           inKindQty,
@@ -1091,6 +1103,9 @@
           <td class="text-center">
             <span class="badge ${formBadgeCls}">${esc(r.formLabel)}</span>
             ${viewState.app3.rowMode === "split" ? `<div class="hint-text" style="margin-top:2px;">${esc(r.targetLabel)}</div>` : ""}
+          </td>
+          <td class="text-center">
+            <span class="badge ${r.ratioNumeric < 100 ? "badge-amber" : "badge-neutral"}">${esc(r.ratioLabel)}</span>
           </td>
           <td class="col-cell-input">
             <input type="number" min="0" step="1" class="cell-num-input app3-ql-input ${r.qlNotified !== r.qtAssured ? "nonzero" : ""}"
@@ -1216,6 +1231,7 @@
                 <th rowspan="3" class="col-item-stick">MẶT HÀNG</th>
                 <th rowspan="3" class="text-center">ĐVT</th>
                 <th rowspan="3" class="text-center">Hình thức /<br/>Đối tượng</th>
+                <th rowspan="3" class="text-center">Tỷ lệ<br/>BĐ (%)</th>
                 <th colspan="2" rowspan="2" class="text-center th-grp-qs">I. QUÂN SỐ BẢO ĐẢM QUÂN TRANG</th>
                 ${sizeTotalColspan > 0 ? `<th colspan="${sizeTotalColspan}" class="text-center th-grp-sz">II. CỠ SỐ QUÂN TRANG</th>` : ""}
                 <th colspan="6" class="text-center th-grp-demand">III. NHU CẦU</th>
@@ -1248,10 +1264,10 @@
               </tr>
             </thead>
             <tbody>
-              ${rowsHtml || `<tr><td colspan="${21 + sizeTotalColspan}" class="empty-state">Không có mặt hàng nào phát sinh nhu cầu theo bộ lọc hiện tại.</td></tr>`}
+              ${rowsHtml || `<tr><td colspan="${22 + sizeTotalColspan}" class="empty-state">Không có mặt hàng nào phát sinh nhu cầu theo bộ lọc hiện tại.</td></tr>`}
               ${model.rows.length > 0 ? `
                 <tr class="dist-grand-row">
-                  <td colspan="4" class="text-right"><strong>TỔNG CỘNG</strong></td>
+                  <td colspan="5" class="text-right"><strong>TỔNG CỘNG</strong></td>
                   <td class="text-center"><strong>${fmtNum(t.qlNotified)}</strong></td>
                   <td class="text-center"><strong>${fmtNum(t.qtAssured)}</strong></td>
                   ${totalSizeCells}

@@ -54,14 +54,14 @@
     const content = o.rawParagraphs
       ? o.rawParagraphs
       : wParagraph(text, {
-          bold: o.bold,
-          italic: o.italic,
-          size: o.size || 18, // 9pt for wide tables
-          align: o.align || "left",
-          color: o.color,
-          before: 10,
-          after: 10
-        });
+        bold: o.bold,
+        italic: o.italic,
+        size: o.size || 18, // 9pt for wide tables
+        align: o.align || "left",
+        color: o.color,
+        before: 10,
+        after: 10
+      });
 
     return `<w:tc><w:tcPr>${widthXml}${span}${vMerge}${fill}${vAlign}</w:tcPr>${content}</w:tc>`;
   }
@@ -261,7 +261,11 @@
         wCell("Q.Phục", { bold: true, align: "center", fill: "EDF2EE", size: 16 }),
         wCell("Giày", { bold: true, align: "center", fill: "EDF2EE", size: 16 }),
         wCell("Mũ", { bold: true, align: "center", fill: "EDF2EE", size: 16 }),
-        ...issueItems.map((it) => wCell(`${it.name}\n(${it.unitOfMeasure})`, { bold: true, align: "center", fill: "F0F9F3", size: 15 })),
+        ...issueItems.map((it) => {
+          const rm = model.itemRatioMap && model.itemRatioMap[it.id];
+          const ratioTxt = rm && rm.minRatio < 100 ? `\n[TL ${rm.ratioLabel}: ${rm.receivedCount}/${rm.eligibleCount} QN]` : "";
+          return wCell(`${it.name}\n(${it.unitOfMeasure})${ratioTxt}`, { bold: true, align: "center", fill: "F0F9F3", size: 15 });
+        }),
         ...recoverItems.map((it) => wCell(`${it.name}\n(${it.unitOfMeasure})`, { bold: true, align: "center", fill: "FFF7ED", size: 15 })),
         wCell("", { vMerge: "continue", fill: "EDF2EE" }),
         wCell("", { vMerge: "continue", fill: "EDF2EE" })
@@ -471,6 +475,7 @@
         wCell("MẶT HÀNG", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 16 }),
         wCell("ĐVT", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 16 }),
         wCell("Hình thức", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 16 }),
+        wCell("Tỷ lệ BĐ (%)", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 16 }),
         wCell("QS BĐQT", { bold: true, align: "center", fill: "E0F2FE", colSpan: 2, size: 16 }),
         wCell("Phân bổ Cỡ số tóm tắt", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 16 }),
         wCell("NHU CẦU", { bold: true, align: "center", fill: "DCFCE7", colSpan: 6, size: 16 }),
@@ -480,6 +485,7 @@
         wCell("THÀNH TIỀN (1.000đ)", { bold: true, align: "center", fill: "F3E8FF", colSpan: 3, size: 16 })
       ],
       [
+        wCell("", { vMerge: "continue", fill: "EDF2EE" }),
         wCell("", { vMerge: "continue", fill: "EDF2EE" }),
         wCell("", { vMerge: "continue", fill: "EDF2EE" }),
         wCell("", { vMerge: "continue", fill: "EDF2EE" }),
@@ -514,6 +520,7 @@
         wCell(`${r.item.name}`, { bold: true, size: 16 }),
         wCell(r.item.unitOfMeasure, { align: "center", size: 16 }),
         wCell(r.targetLabel && r.targetLabel !== "Tổng hợp" ? `${r.formLabel} (${r.targetLabel})` : r.formLabel, { align: "center", size: 15 }),
+        wCell(r.ratioLabel || "100%", { align: "center", bold: (r.ratioNumeric || 100) < 100, size: 15 }),
         wCell(r.qlNotified, { align: "center", size: 16 }),
         wCell(r.qtAssured, { align: "center", bold: true, size: 16 }),
         wCell(szSummary || "—", { size: 15 }),
@@ -535,7 +542,7 @@
 
     const t = app3.totals;
     p3TableRows.push([
-      wCell("TỔNG CỘNG", { bold: true, align: "right", fill: "DCFCE7", colSpan: 4, size: 16 }),
+      wCell("TỔNG CỘNG", { bold: true, align: "right", fill: "DCFCE7", colSpan: 5, size: 16 }),
       wCell(fmtNum(t.qlNotified), { bold: true, align: "center", fill: "DCFCE7", size: 16 }),
       wCell(fmtNum(t.qtAssured), { bold: true, align: "center", fill: "DCFCE7", size: 16 }),
       wCell("", { fill: "DCFCE7" }),
