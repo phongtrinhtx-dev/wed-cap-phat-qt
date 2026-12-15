@@ -775,8 +775,8 @@
 
     const items = Array.isArray(payload.items)
       ? payload.items
-          .map(normalizePkgItemLine)
-          .filter((x) => x && x.itemId && x.quantity > 0)
+        .map(normalizePkgItemLine)
+        .filter((x) => x && x.itemId && x.quantity > 0)
       : [];
 
     if (items.length === 0) {
