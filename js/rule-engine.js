@@ -188,7 +188,15 @@
       const totalMatched = people.length;
       const qty = norm.quantity;
       const ratio = norm.entitlementRatio;
+      const cohortSize = ratio >= 100
+        ? totalMatched
+        : Math.min(totalMatched, Math.max(1, Math.ceil(Math.round(((totalMatched * ratio) / 100) * 1e9) / 1e9)));
       const targetTotal = Math.ceil(Math.round(((totalMatched * qty * ratio) / 100) * 1e9) / 1e9);
+      const baseEach = Math.floor(targetTotal / cohortSize);
+      const extraCount = targetTotal - cohortSize * baseEach;
+      const selectedCount = targetTotal > 0
+        ? Math.min(cohortSize, baseEach > 0 ? cohortSize : extraCount)
+        : 0;
 
       // Deterministic pseudo-random sort across matched personnel ("quân số bất kỳ")
       const ranked = people
@@ -198,43 +206,22 @@
         }))
         .sort((a, b) => (a.score !== b.score ? a.score - b.score : String(a.person.id).localeCompare(String(b.person.id))));
 
-      if (ratio < 100) {
-        const perPersonUnit = isFractionalQty(qty) ? Math.max(1, Math.round(qty)) : qty;
-        const fullCount = Math.min(totalMatched, Math.floor(targetTotal / perPersonUnit));
-        const rem = Math.max(0, targetTotal - fullCount * perPersonUnit);
-        const selectedCount = Math.min(totalMatched, fullCount + (rem > 0 ? 1 : 0));
-
-        ranked.forEach((entry, idx) => {
-          let allocatedQty = 0;
-          if (idx < fullCount) allocatedQty = perPersonUnit;
-          else if (idx === fullCount && rem > 0) allocatedQty = rem;
-          allocationMap.set(`${pkg.id}__${norm.itemId}__${entry.person.id}`, {
-            allocatedQty,
-            selected: allocatedQty > 0,
-            quantity: qty,
-            entitlementRatio: ratio,
-            totalMatched,
-            selectedCount,
-            targetTotal
-          });
+      ranked.forEach((entry, idx) => {
+        let allocatedQty = 0;
+        if (idx < cohortSize) {
+          allocatedQty = baseEach + (idx < extraCount ? 1 : 0);
+        }
+        allocationMap.set(`${pkg.id}__${norm.itemId}__${entry.person.id}`, {
+          allocatedQty,
+          selected: allocatedQty > 0,
+          quantity: qty,
+          entitlementRatio: ratio,
+          totalMatched,
+          cohortSize,
+          selectedCount,
+          targetTotal
         });
-      } else {
-        const baseInt = Math.floor(qty + 1e-9);
-        const extraCount = Math.min(totalMatched, Math.max(0, targetTotal - totalMatched * baseInt));
-        ranked.forEach((entry, idx) => {
-          const selected = idx < extraCount;
-          const allocatedQty = baseInt + (selected ? 1 : 0);
-          allocationMap.set(`${pkg.id}__${norm.itemId}__${entry.person.id}`, {
-            allocatedQty,
-            selected,
-            quantity: qty,
-            entitlementRatio: ratio,
-            totalMatched,
-            selectedCount: extraCount,
-            targetTotal
-          });
-        });
-      }
+      });
     }
 
     return allocationMap;
@@ -273,16 +260,30 @@
             const alloc = allocationMap.get(`${pkg.id}__${norm.itemId}__${person.id}`);
             if (alloc) {
               qty = alloc.allocatedQty;
-              sourceLabel = alloc.selected
-                ? `${pkg.name} (+${qty} · Tỷ lệ ${ratio}% QS [${alloc.selectedCount}/${alloc.totalMatched} QN])`
-                : `${pkg.name} (0 · Áp dụng theo tỷ lệ ${ratio}% quân số đơn vị)`;
+              if (ratio < 100) {
+                sourceLabel = alloc.selected
+                  ? `${pkg.name} (+${qty} · Tỷ lệ ${ratio}% QS [${alloc.selectedCount}/${alloc.totalMatched} QN])`
+                  : `${pkg.name} (0 · Áp dụng theo tỷ lệ ${ratio}% quân số đơn vị)`;
+              } else {
+                sourceLabel = `${pkg.name} (+${qty} · Định mức ${rawQty}/năm [${alloc.targetTotal} ĐV/${alloc.totalMatched} QN])`;
+              }
             } else {
               qty = ratio < 100 ? 0 : Math.floor(rawQty + 1e-9);
             }
           } else if (ratio < 100) {
-            const selected = hashUnitFloat(`${yr}|${pkg.id}|${norm.itemId}|${person.id}`) < (ratio / 100);
-            qty = selected ? rawQty : 0;
-            sourceLabel = selected
+            const hScore = hashUnitFloat(`${yr}|${pkg.id}|${norm.itemId}|${person.id}`);
+            const selected = hScore < (ratio / 100);
+            if (!selected) {
+              qty = 0;
+            } else if (isFractionalQty(rawQty)) {
+              const baseInt = Math.floor(rawQty + 1e-9);
+              const frac = Math.max(0, rawQty - baseInt);
+              const subScore = hashUnitFloat(`${yr}|${pkg.id}|${norm.itemId}|${person.id}|frac`);
+              qty = baseInt + (subScore < frac ? 1 : 0);
+            } else {
+              qty = rawQty;
+            }
+            sourceLabel = qty > 0
               ? `${pkg.name} (+${qty} · Áp dụng ${ratio}% QS)`
               : `${pkg.name} (0 · Áp dụng theo tỷ lệ ${ratio}% quân số đơn vị)`;
           } else {
@@ -318,7 +319,7 @@
           });
         }
         const agg = itemEntriesMap.get(norm.itemId);
-        agg.baseQty += qty;
+        agg.baseQty = normalizeQty(agg.baseQty + qty);
         if (!agg.ratios.includes(ratio)) agg.ratios.push(ratio);
         agg.sources.push(sourceLabel);
       }
@@ -345,8 +346,8 @@
           });
         }
         const agg = itemEntriesMap.get(adj.itemId);
-        const targetQty = Math.max(0, Number(adj.finalQty) || 0);
-        agg.deltaQty = targetQty - agg.baseQty;
+        const targetQty = Math.max(0, normalizeQty(adj.finalQty));
+        agg.deltaQty = Math.round((targetQty - agg.baseQty) * 10000) / 10000;
         agg.finalQty = targetQty;
         agg.isOverridden = true;
         agg.overrideReason = adj.reason || "Điều chỉnh thủ công";
@@ -371,10 +372,10 @@
       const item = itemsMap.get(agg.itemId) || null;
       const priceObj = getPriceFn ? getPriceFn(agg.itemId, asOfDate) : null;
       const unitPrice = priceObj ? Number(priceObj.unitPrice) || 0 : 0;
-      const lineTotal = agg.finalQty * unitPrice;
+      const lineTotal = Math.round(agg.finalQty * unitPrice * 100) / 100;
 
-      totalQty += agg.finalQty;
-      totalEstimatedCost += lineTotal;
+      totalQty = Math.round((totalQty + agg.finalQty) * 10000) / 10000;
+      totalEstimatedCost = Math.round((totalEstimatedCost + lineTotal) * 100) / 100;
 
       lines.push({
         itemId: agg.itemId,

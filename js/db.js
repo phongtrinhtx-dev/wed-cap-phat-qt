@@ -880,12 +880,13 @@
       existing.adjustments.forEach((a) => prevMap.set(a.itemId, a));
     }
 
+    const roundQ = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
     const cleanedAdj = adjustments
       .filter((a) => a && a.itemId)
       .map((a) => ({
         itemId: String(a.itemId),
-        baseQty: Number(a.baseQty) || 0,
-        finalQty: Math.max(0, Number(a.finalQty) || 0),
+        baseQty: roundQ(a.baseQty),
+        finalQty: Math.max(0, roundQ(a.finalQty)),
         reason: String(a.reason || reasonSummary || "Điều chỉnh thủ công").trim()
       }));
 
@@ -893,8 +894,8 @@
     const historyEntries = [];
     for (const adj of cleanedAdj) {
       const prev = prevMap.get(adj.itemId);
-      const oldQty = prev ? Number(prev.finalQty) : adj.baseQty;
-      if (oldQty !== adj.finalQty || (!prev && adj.finalQty !== adj.baseQty)) {
+      const oldQty = prev ? roundQ(prev.finalQty) : adj.baseQty;
+      if (Math.abs(oldQty - adj.finalQty) > 1e-6 || (!prev && Math.abs(adj.finalQty - adj.baseQty) > 1e-6)) {
         const actionType = adj.finalQty > oldQty
           ? "Cấp bổ sung / Tăng định mức"
           : (adj.finalQty < oldQty ? "Giảm trừ định mức" : "Điều chỉnh ngoại lệ");
@@ -1344,7 +1345,18 @@
     const entitlementHistory = Array.isArray(data.entitlementHistory) ? data.entitlementHistory : [];
     const distributionBatches = Array.isArray(data.distributionBatches) ? data.distributionBatches : [];
     const budgetPlans = Array.isArray(data.budgetPlans) ? data.budgetPlans : [];
-    const snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
+    const snapshots = Array.isArray(data.snapshots)
+      ? data.snapshots.map((s) => {
+        if (s && s.frozenData && Array.isArray(s.frozenData.entitlementPackages)) {
+          return Object.assign({}, s, {
+            frozenData: Object.assign({}, s.frozenData, {
+              entitlementPackages: s.frozenData.entitlementPackages.map(normalizePackageRecord)
+            })
+          });
+        }
+        return s;
+      })
+      : [];
 
     if (mode === "replace") {
       state.cache.units = data.units;

@@ -14,11 +14,11 @@
   }
 
   function fmtNum(n, dec) {
-    const val = Number(n) || 0;
+    const val = Math.round((Number(n) || 0) * 10000) / 10000;
     if (val === 0) return "0";
     return val.toLocaleString("vi-VN", {
       minimumFractionDigits: 0,
-      maximumFractionDigits: dec !== undefined ? dec : 1
+      maximumFractionDigits: dec !== undefined ? dec : 2
     });
   }
 
@@ -530,13 +530,13 @@
         wCell(r.demandCnvqp || "", { align: "right", size: 15 }),
         wCell(r.demandNam || "", { align: "right", size: 15 }),
         wCell(r.demandNu || "", { align: "right", size: 15 }),
-        wCell(r.stockQty || 0, { align: "right", size: 16 }),
+        wCell(fmtNum(r.stockQty || 0), { align: "right", size: 16 }),
         wCell(fmtNum(r.inKindQty), { align: "right", bold: true, size: 16 }),
-        wCell(r.cashQty || 0, { align: "right", size: 16 }),
-        wCell(fmtNum(r.unitPriceThousand, 1), { align: "right", size: 15 }),
-        wCell(fmtNum(r.amountDemand, 1), { align: "right", size: 15 }),
-        wCell(fmtNum(r.amountInKind, 1), { align: "right", size: 15 }),
-        wCell(fmtNum(r.amountProposed, 1), { align: "right", bold: true, fill: "FAF5FF", size: 16 })
+        wCell(fmtNum(r.cashQty || 0), { align: "right", size: 16 }),
+        wCell(fmtNum(r.unitPriceThousand, 2), { align: "right", size: 15 }),
+        wCell(fmtNum(r.amountDemand, 2), { align: "right", size: 15 }),
+        wCell(fmtNum(r.amountInKind, 2), { align: "right", size: 15 }),
+        wCell(fmtNum(r.amountProposed, 2), { align: "right", bold: true, fill: "FAF5FF", size: 16 })
       ]);
     });
 
@@ -556,9 +556,9 @@
       wCell(fmtNum(t.inKindQty), { bold: true, align: "right", fill: "DCFCE7", size: 16 }),
       wCell(fmtNum(t.cashQty), { bold: true, align: "right", fill: "DCFCE7", size: 16 }),
       wCell("—", { bold: true, align: "right", fill: "DCFCE7", size: 15 }),
-      wCell(fmtNum(t.amountDemand, 1), { bold: true, align: "right", fill: "DCFCE7", size: 16 }),
-      wCell(fmtNum(t.amountInKind, 1), { bold: true, align: "right", fill: "DCFCE7", size: 16 }),
-      wCell(fmtNum(t.amountProposed, 1), { bold: true, align: "right", fill: "DCFCE7", size: 16 })
+      wCell(fmtNum(t.amountDemand, 2), { bold: true, align: "right", fill: "DCFCE7", size: 16 }),
+      wCell(fmtNum(t.amountInKind, 2), { bold: true, align: "right", fill: "DCFCE7", size: 16 }),
+      wCell(fmtNum(t.amountProposed, 2), { bold: true, align: "right", fill: "DCFCE7", size: 16 })
     ]);
 
     const bodyXml =

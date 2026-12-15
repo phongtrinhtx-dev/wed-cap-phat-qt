@@ -232,8 +232,8 @@
         data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="2">
-    <numFmt numFmtId="164" formatCode="#,##0"/>
-    <numFmt numFmtId="165" formatCode="#,##0.0"/>
+    <numFmt numFmtId="164" formatCode="#,##0.##"/>
+    <numFmt numFmtId="165" formatCode="#,##0.##"/>
   </numFmts>
   <fonts count="7">
     <font><sz val="10"/><name val="Times New Roman"/></font>
@@ -1455,12 +1455,12 @@
         cCell(r.stockQty, 7),
         cCell(r.inKindQty, 7, `MAX(0,${cDem}${rn}-${cSto}${rn}-${cCas}${rn})`),
         cCell(r.cashQty, 7),
-        cCell(Number(r.unitPriceThousand.toFixed(2)), 8),
-        cCell(Number(r.amountDemand.toFixed(2)), 8, `${cDem}${rn}*${cPrc}${rn}`),
-        cCell(Number(r.amountStock.toFixed(2)), 8, `${cSto}${rn}*${cPrc}${rn}`),
-        cCell(Number(r.amountInKind.toFixed(2)), 8, `${cInK}${rn}*${cPrc}${rn}`),
-        cCell(Number(r.amountCash.toFixed(2)), 8, `${cCas}${rn}*${cPrc}${rn}`),
-        cCell(Number(r.amountProposed.toFixed(2)), 12, `${cAmtInK}${rn}+${cAmtCas}${rn}`)
+        cCell(Number(r.unitPriceThousand.toFixed(3)), 8),
+        cCell(Number(r.amountDemand.toFixed(3)), 8, `${cDem}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountStock.toFixed(3)), 8, `${cSto}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountInKind.toFixed(3)), 8, `${cInK}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountCash.toFixed(3)), 8, `${cCas}${rn}*${cPrc}${rn}`),
+        cCell(Number(r.amountProposed.toFixed(3)), 12, `${cAmtInK}${rn}+${cAmtCas}${rn}`)
       ]);
     });
     const p3DataEnd = p3Rows.length;
@@ -1487,11 +1487,11 @@
       pushSumCol(colIdx.inKind, t.inKindQty, false);
       pushSumCol(colIdx.cash, t.cashQty, false);
       totRow.push(cCell("—", 11));
-      pushSumCol(colIdx.amtDemand, Number(t.amountDemand.toFixed(2)), true);
-      pushSumCol(colIdx.amtStock, Number(t.amountStock.toFixed(2)), true);
-      pushSumCol(colIdx.amtInKind, Number(t.amountInKind.toFixed(2)), true);
-      pushSumCol(colIdx.amtCash, Number(t.amountCash.toFixed(2)), true);
-      pushSumCol(colIdx.amtProposed, Number(t.amountProposed.toFixed(2)), true);
+      pushSumCol(colIdx.amtDemand, Number(t.amountDemand.toFixed(3)), true);
+      pushSumCol(colIdx.amtStock, Number(t.amountStock.toFixed(3)), true);
+      pushSumCol(colIdx.amtInKind, Number(t.amountInKind.toFixed(3)), true);
+      pushSumCol(colIdx.amtCash, Number(t.amountCash.toFixed(3)), true);
+      pushSumCol(colIdx.amtProposed, Number(t.amountProposed.toFixed(3)), true);
 
       const totRn = p3Rows.length + 1;
       p3Rows.push(totRow);

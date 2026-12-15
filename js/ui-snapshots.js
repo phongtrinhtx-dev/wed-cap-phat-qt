@@ -15,14 +15,16 @@
   }
 
   function fmtThousand(val) {
-    return (Number(val) || 0).toLocaleString("vi-VN", {
+    const num = Math.round((Number(val) || 0) * 1000) / 1000;
+    return num.toLocaleString("vi-VN", {
       minimumFractionDigits: 0,
-      maximumFractionDigits: 1
+      maximumFractionDigits: 2
     });
   }
 
   function fmtNum(val) {
-    return (Number(val) || 0).toLocaleString("vi-VN", {
+    const num = Math.round((Number(val) || 0) * 10000) / 10000;
+    return num.toLocaleString("vi-VN", {
       minimumFractionDigits: 0,
       maximumFractionDigits: 2
     });
@@ -143,23 +145,36 @@
     const rows = Array.from(rowMap.values())
       .sort((a, b) => a.item.code.localeCompare(b.item.code, "vi"))
       .map((r) => {
+        const rQ = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+        const rM = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
         const ovr = overrides[r.rowKey] || {};
         const qtAssured = r.personSet.size;
-        const qlNotified = ovr.qlNotified !== undefined && ovr.qlNotified !== "" ? Math.max(0, Number(ovr.qlNotified) || 0) : qtAssured;
-        const stockQty = Math.max(0, Number(ovr.stockQty) || 0);
-        const cashQty = Math.min(Math.max(0, Number(ovr.cashQty) || 0), Math.max(0, r.demandTotal - stockQty));
-        const inKindQty = Math.max(0, r.demandTotal - stockQty - cashQty);
+        const qlNotified = ovr.qlNotified !== undefined && ovr.qlNotified !== "" ? Math.max(0, rQ(ovr.qlNotified)) : qtAssured;
+        const demandTotal = rQ(r.demandTotal);
+        const stockQty = Math.max(0, rQ(ovr.stockQty));
+        const remNeed = Math.max(0, rQ(demandTotal - stockQty));
+        const cashQty = Math.min(Math.max(0, rQ(ovr.cashQty)), remNeed);
+        const inKindQty = Math.max(0, rQ(remNeed - cashQty));
         const pK = r.unitPriceThousand;
+        const cleanSz = {};
+        Object.entries(r.sizeCounts || {}).forEach(([k, v]) => { cleanSz[k] = rQ(v); });
         const ratiosArr = Array.from(r.ratioSet || []).filter((x) => x > 0).sort((a, b) => a - b);
         const ratioNumeric = ratiosArr.length === 1 ? ratiosArr[0] : (ratiosArr.length > 0 ? Math.min(...ratiosArr) : 100);
         const ratioLabel = ratiosArr.length === 0 ? "100%" : (ratiosArr.length === 1 ? `${ratiosArr[0]}%` : `${ratiosArr.join("/")}%`);
         return Object.assign({}, r, {
+          sizeCounts: cleanSz,
+          demandTotal,
+          demandSqQncn: rQ(r.demandSqQncn),
+          demandHsqCs: rQ(r.demandHsqCs),
+          demandCnvqp: rQ(r.demandCnvqp),
+          demandNam: rQ(r.demandNam),
+          demandNu: rQ(r.demandNu),
           qtAssured, qlNotified, ratioNumeric, ratioLabel, stockQty, cashQty, inKindQty,
-          amountDemand: r.demandTotal * pK,
-          amountStock: stockQty * pK,
-          amountInKind: inKindQty * pK,
-          amountCash: cashQty * pK,
-          amountProposed: (inKindQty + cashQty) * pK
+          amountDemand: rM(demandTotal * pK),
+          amountStock: rM(stockQty * pK),
+          amountInKind: rM(inKindQty * pK),
+          amountCash: rM(cashQty * pK),
+          amountProposed: rM((inKindQty + cashQty) * pK)
         });
       });
 
@@ -169,26 +184,28 @@
       stockQty: 0, inKindQty: 0, cashQty: 0,
       amountDemand: 0, amountStock: 0, amountInKind: 0, amountCash: 0, amountProposed: 0
     };
+    const rQ = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+    const rM = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
     rows.forEach((r) => {
-      totals.qlNotified += r.qlNotified;
-      totals.qtAssured += r.qtAssured;
+      totals.qlNotified = rQ(totals.qlNotified + r.qlNotified);
+      totals.qtAssured = rQ(totals.qtAssured + r.qtAssured);
       Object.entries(r.sizeCounts).forEach(([k, v]) => {
-        totals.sizeCounts[k] = (totals.sizeCounts[k] || 0) + v;
+        totals.sizeCounts[k] = rQ((totals.sizeCounts[k] || 0) + v);
       });
-      totals.demandTotal += r.demandTotal;
-      totals.demandSqQncn += r.demandSqQncn;
-      totals.demandHsqCs += r.demandHsqCs;
-      totals.demandCnvqp += r.demandCnvqp;
-      totals.demandNam += r.demandNam;
-      totals.demandNu += r.demandNu;
-      totals.stockQty += r.stockQty;
-      totals.inKindQty += r.inKindQty;
-      totals.cashQty += r.cashQty;
-      totals.amountDemand += r.amountDemand;
-      totals.amountStock += r.amountStock;
-      totals.amountInKind += r.amountInKind;
-      totals.amountCash += r.amountCash;
-      totals.amountProposed += r.amountProposed;
+      totals.demandTotal = rQ(totals.demandTotal + r.demandTotal);
+      totals.demandSqQncn = rQ(totals.demandSqQncn + r.demandSqQncn);
+      totals.demandHsqCs = rQ(totals.demandHsqCs + r.demandHsqCs);
+      totals.demandCnvqp = rQ(totals.demandCnvqp + r.demandCnvqp);
+      totals.demandNam = rQ(totals.demandNam + r.demandNam);
+      totals.demandNu = rQ(totals.demandNu + r.demandNu);
+      totals.stockQty = rQ(totals.stockQty + r.stockQty);
+      totals.inKindQty = rQ(totals.inKindQty + r.inKindQty);
+      totals.cashQty = rQ(totals.cashQty + r.cashQty);
+      totals.amountDemand = rM(totals.amountDemand + r.amountDemand);
+      totals.amountStock = rM(totals.amountStock + r.amountStock);
+      totals.amountInKind = rM(totals.amountInKind + r.amountInKind);
+      totals.amountCash = rM(totals.amountCash + r.amountCash);
+      totals.amountProposed = rM(totals.amountProposed + r.amountProposed);
     });
 
     const app3 = { year: yr, eligibleCount: eligible.length, rows, totals };

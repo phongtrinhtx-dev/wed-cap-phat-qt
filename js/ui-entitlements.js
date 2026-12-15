@@ -63,8 +63,8 @@
             title="Định mức số lượng / người / năm" style="text-align:right;" />
           ${cfg.showRatio ? `
           <div style="display:flex;align-items:center;gap:4px;">
-            <input id="${cfg.prefix}-ratio" type="number" min="1" max="100" step="1" value="100" class="input"
-              title="Tỷ lệ % quân số được hưởng (1-100%)" style="width:68px;text-align:right;" />
+            <input id="${cfg.prefix}-ratio" type="number" min="1" max="100" step="any" value="100" class="input"
+              title="Tỷ lệ % quân số được hưởng (1-100%, hỗ trợ thập phân)" style="width:68px;text-align:right;" />
             <span class="hint-text" style="font-weight:600;">%</span>
           </div>` : ""}
           <button type="button" class="btn btn-primary btn-sm" id="${cfg.prefix}-add-btn">${esc(cfg.addLabel || "+ Thêm vào gói")}</button>
@@ -414,8 +414,8 @@
           ? '<span class="badge badge-amber">Đã hiệu chỉnh tay</span>'
           : '<span class="badge badge-green">Tự động</span>'}
             ${(ev.lines.some((l) => (l.entitlementRatio || 100) < 100) || (ev.percentageSkipped && ev.percentageSkipped.length > 0))
-              ? '<div class="hint-text" style="color:var(--warning);font-weight:500;margin-top:2px;">Có mặt hàng tỷ lệ &lt;100% QS</div>'
-              : ""}
+          ? '<div class="hint-text" style="color:var(--warning);font-weight:500;margin-top:2px;">Có mặt hàng tỷ lệ &lt;100% QS</div>'
+          : ""}
           </td>
           <td class="td-actions">
             <button class="btn btn-primary btn-sm" data-action="edit-entitlement" data-id="${esc(p.id)}">Chi tiết &amp; Hiệu chỉnh</button>
@@ -578,10 +578,10 @@
       let sum = 0;
 
       tbody.innerHTML = workingLines.map((line, idx) => {
-        const delta = line.finalQty - line.baseQty;
-        const lineTotal = line.finalQty * line.unitPrice;
-        sum += lineTotal;
-        const deltaText = delta === 0
+        const delta = Math.round((line.finalQty - line.baseQty) * 10000) / 10000;
+        const lineTotal = Math.round(line.finalQty * line.unitPrice * 100) / 100;
+        sum = Math.round((sum + lineTotal) * 100) / 100;
+        const deltaText = Math.abs(delta) <= 1e-6
           ? '<span class="text-muted">0</span>'
           : `<span class="badge ${delta > 0 ? "badge-green" : "badge-red"}">${delta > 0 ? "+" + delta : delta}</span>`;
 
@@ -609,7 +609,10 @@
       tbody.querySelectorAll("[data-pe-qty]").forEach((inp) => {
         inp.addEventListener("input", () => {
           const idx = Number(inp.dataset.peQty);
-          workingLines[idx].finalQty = Math.max(0, Number(inp.value) || 0);
+          const raw = Number(inp.value);
+          workingLines[idx].finalQty = (Number.isFinite(raw) && raw >= 0)
+            ? Math.round(raw * 10000) / 10000
+            : 0;
           renderLinesTable();
           // Restore focus on re-rendered input
           const next = tbody.querySelector(`[data-pe-qty="${idx}"]`);
@@ -751,7 +754,7 @@
       onConfirm: async () => {
         const defaultReason = document.getElementById("pe-summary-reason").value.trim() || "Điều chỉnh định mức cá nhân";
         const adjustments = workingLines
-          .filter((l) => l.finalQty !== l.baseQty)
+          .filter((l) => Math.abs(l.finalQty - l.baseQty) > 1e-6)
           .map((l) => ({
             itemId: l.itemId,
             baseQty: l.baseQty,
@@ -789,7 +792,7 @@
         const norm = global.QTRuleEngine.normalizePackageLine(rawLine);
         if (!norm) return s;
         const pr = global.QTDB.getCurrentItemPrice(norm.itemId, `${pkg.year}-12-31`);
-        return s + norm.quantity * (norm.entitlementRatio / 100) * (pr ? Number(pr.unitPrice) || 0 : 0);
+        return s + Math.round(norm.quantity * (norm.entitlementRatio / 100) * (pr ? Number(pr.unitPrice) || 0 : 0) * 100) / 100;
       }, 0);
 
       const itemBadges = (pkg.items || []).slice(0, 4).map((rawLine) => {
@@ -989,7 +992,7 @@
     const pkgTypeOpts = C.PACKAGE_TYPES.map((t) => `<option value="${esc(t.value)}" ${(pkg ? pkg.packageType : "BASE") === t.value ? "selected" : ""}>${esc(t.label)}</option>`).join("");
 
     function calcLineAvgCost(unitPrice, qty, ratio) {
-      return (Number(unitPrice) || 0) * (Number(qty) || 0) * ((Number(ratio) || 100) / 100);
+      return Math.round((Number(unitPrice) || 0) * (Number(qty) || 0) * ((Number(ratio) || 100) / 100) * 100) / 100;
     }
 
     function renderPackageItems() {
@@ -1016,7 +1019,7 @@
             </td>
             <td style="width:128px;">
               <div style="display:flex;align-items:center;gap:4px;">
-                <input type="number" min="1" max="100" step="1" class="input" style="width:76px;text-align:right;" data-pk-ratio="${idx}" value="${ratioNum}" />
+                <input type="number" min="1" max="100" step="any" class="input" style="width:76px;text-align:right;" data-pk-ratio="${idx}" value="${ratioNum}" />
                 <span class="hint-text" style="font-weight:600;">%</span>
               </div>
             </td>

@@ -27,8 +27,16 @@
     return global.QTApp.escapeHtml(str);
   }
 
+  function roundQty(v) {
+    return Math.round((Number(v) || 0) * 10000) / 10000;
+  }
+
+  function roundMoney(v) {
+    return Math.round((Number(v) || 0) * 1000) / 1000;
+  }
+
   function fmtNum(n, digits) {
-    const val = Number(n) || 0;
+    const val = roundQty(n);
     if (val === 0) return "0";
     return val.toLocaleString("vi-VN", {
       minimumFractionDigits: 0,
@@ -37,10 +45,10 @@
   }
 
   function fmtThousand(val) {
-    const num = Number(val) || 0;
+    const num = roundMoney(val);
     return num.toLocaleString("vi-VN", {
       minimumFractionDigits: 0,
-      maximumFractionDigits: 1
+      maximumFractionDigits: 2
     });
   }
 
@@ -798,7 +806,7 @@
           </div>
           <div class="form-field">
             <label>Số lượng *</label>
-            <input id="sp-qty" type="number" min="0" step="1" class="input" value="${existing ? Number(existing.quantity) : 0}" />
+            <input id="sp-qty" type="number" min="0" step="any" class="input" value="${existing ? Number(existing.quantity) : 0}" />
           </div>
           <div class="form-field">
             <label>Ghi chú</label>
@@ -967,25 +975,38 @@
       .map((r) => {
         const ovr = overrides[r.rowKey] || {};
         const qtAssured = r.personSet.size;
-        const qlNotified = ovr.qlNotified !== undefined && ovr.qlNotified !== "" ? Math.max(0, Number(ovr.qlNotified) || 0) : qtAssured;
-        const stockQty = Math.max(0, Number(ovr.stockQty) || 0);
-        const rawCash = Math.max(0, Number(ovr.cashQty) || 0);
-        const remainingNeed = Math.max(0, r.demandTotal - stockQty);
+        const qlNotified = ovr.qlNotified !== undefined && ovr.qlNotified !== "" ? Math.max(0, roundQty(ovr.qlNotified)) : qtAssured;
+        const demandTotal = roundQty(r.demandTotal);
+        const stockQty = Math.max(0, roundQty(ovr.stockQty));
+        const rawCash = Math.max(0, roundQty(ovr.cashQty));
+        const remainingNeed = Math.max(0, roundQty(demandTotal - stockQty));
         const cashQty = Math.min(rawCash, remainingNeed);
-        const inKindQty = Math.max(0, remainingNeed - cashQty);
+        const inKindQty = Math.max(0, roundQty(remainingNeed - cashQty));
 
         const pK = r.unitPriceThousand;
-        const amountDemand = r.demandTotal * pK;
-        const amountStock = stockQty * pK;
-        const amountInKind = inKindQty * pK;
-        const amountCash = cashQty * pK;
-        const amountProposed = (inKindQty + cashQty) * pK;
+        const amountDemand = roundMoney(demandTotal * pK);
+        const amountStock = roundMoney(stockQty * pK);
+        const amountInKind = roundMoney(inKindQty * pK);
+        const amountCash = roundMoney(cashQty * pK);
+        const amountProposed = roundMoney((inKindQty + cashQty) * pK);
+
+        const cleanSizeCounts = {};
+        Object.entries(r.sizeCounts || {}).forEach(([k, v]) => {
+          cleanSizeCounts[k] = roundQty(v);
+        });
 
         const ratiosArr = Array.from(r.ratioSet || []).filter((x) => x > 0).sort((a, b) => a - b);
         const ratioNumeric = ratiosArr.length === 1 ? ratiosArr[0] : (ratiosArr.length > 0 ? Math.min(...ratiosArr) : 100);
         const ratioLabel = ratiosArr.length === 0 ? "100%" : (ratiosArr.length === 1 ? `${ratiosArr[0]}%` : `${ratiosArr.join("/")}%`);
 
         return Object.assign({}, r, {
+          sizeCounts: cleanSizeCounts,
+          demandTotal,
+          demandSqQncn: roundQty(r.demandSqQncn),
+          demandHsqCs: roundQty(r.demandHsqCs),
+          demandCnvqp: roundQty(r.demandCnvqp),
+          demandNam: roundQty(r.demandNam),
+          demandNu: roundQty(r.demandNu),
           qtAssured,
           qlNotified,
           ratioNumeric,
@@ -1026,25 +1047,25 @@
     allSizeCols.forEach((sz) => { totals.sizeCounts[sz] = 0; });
 
     rows.forEach((r) => {
-      totals.qlNotified += r.qlNotified;
-      totals.qtAssured += r.qtAssured;
+      totals.qlNotified = roundQty(totals.qlNotified + r.qlNotified);
+      totals.qtAssured = roundQty(totals.qtAssured + r.qtAssured);
       allSizeCols.forEach((sz) => {
-        totals.sizeCounts[sz] += Number(r.sizeCounts[sz]) || 0;
+        totals.sizeCounts[sz] = roundQty(totals.sizeCounts[sz] + (Number(r.sizeCounts[sz]) || 0));
       });
-      totals.demandTotal += r.demandTotal;
-      totals.demandSqQncn += r.demandSqQncn;
-      totals.demandHsqCs += r.demandHsqCs;
-      totals.demandCnvqp += r.demandCnvqp;
-      totals.demandNam += r.demandNam;
-      totals.demandNu += r.demandNu;
-      totals.stockQty += r.stockQty;
-      totals.inKindQty += r.inKindQty;
-      totals.cashQty += r.cashQty;
-      totals.amountDemand += r.amountDemand;
-      totals.amountStock += r.amountStock;
-      totals.amountInKind += r.amountInKind;
-      totals.amountCash += r.amountCash;
-      totals.amountProposed += r.amountProposed;
+      totals.demandTotal = roundQty(totals.demandTotal + r.demandTotal);
+      totals.demandSqQncn = roundQty(totals.demandSqQncn + r.demandSqQncn);
+      totals.demandHsqCs = roundQty(totals.demandHsqCs + r.demandHsqCs);
+      totals.demandCnvqp = roundQty(totals.demandCnvqp + r.demandCnvqp);
+      totals.demandNam = roundQty(totals.demandNam + r.demandNam);
+      totals.demandNu = roundQty(totals.demandNu + r.demandNu);
+      totals.stockQty = roundQty(totals.stockQty + r.stockQty);
+      totals.inKindQty = roundQty(totals.inKindQty + r.inKindQty);
+      totals.cashQty = roundQty(totals.cashQty + r.cashQty);
+      totals.amountDemand = roundMoney(totals.amountDemand + r.amountDemand);
+      totals.amountStock = roundMoney(totals.amountStock + r.amountStock);
+      totals.amountInKind = roundMoney(totals.amountInKind + r.amountInKind);
+      totals.amountCash = roundMoney(totals.amountCash + r.amountCash);
+      totals.amountProposed = roundMoney(totals.amountProposed + r.amountProposed);
     });
 
     return {
@@ -1108,24 +1129,24 @@
             <span class="badge ${r.ratioNumeric < 100 ? "badge-amber" : "badge-neutral"}">${esc(r.ratioLabel)}</span>
           </td>
           <td class="col-cell-input">
-            <input type="number" min="0" step="1" class="cell-num-input app3-ql-input ${r.qlNotified !== r.qtAssured ? "nonzero" : ""}"
+            <input type="number" min="0" step="any" class="cell-num-input app3-ql-input ${r.qlNotified !== r.qtAssured ? "nonzero" : ""}"
               data-row-key="${esc(r.rowKey)}" value="${r.qlNotified}" title="Quân số quân lực thông báo" />
           </td>
           <td class="text-center"><strong>${r.qtAssured}</strong></td>
           ${sizeCells}
           <td class="text-right th-demand-col"><strong>${fmtNum(r.demandTotal)}</strong></td>
-          <td class="text-right">${r.demandSqQncn || ""}</td>
-          <td class="text-right">${r.demandHsqCs || ""}</td>
-          <td class="text-right">${r.demandCnvqp || ""}</td>
-          <td class="text-right">${r.demandNam || ""}</td>
-          <td class="text-right">${r.demandNu || ""}</td>
+          <td class="text-right">${r.demandSqQncn ? fmtNum(r.demandSqQncn) : ""}</td>
+          <td class="text-right">${r.demandHsqCs ? fmtNum(r.demandHsqCs) : ""}</td>
+          <td class="text-right">${r.demandCnvqp ? fmtNum(r.demandCnvqp) : ""}</td>
+          <td class="text-right">${r.demandNam ? fmtNum(r.demandNam) : ""}</td>
+          <td class="text-right">${r.demandNu ? fmtNum(r.demandNu) : ""}</td>
           <td class="col-cell-input">
-            <input type="number" min="0" step="1" class="cell-num-input app3-stock-input ${r.stockQty > 0 ? "nonzero" : ""}"
+            <input type="number" min="0" step="any" class="cell-num-input app3-stock-input ${r.stockQty > 0 ? "nonzero" : ""}"
               data-row-key="${esc(r.rowKey)}" value="${r.stockQty === 0 ? "" : r.stockQty}" placeholder="0" />
           </td>
           <td class="text-right th-inkind-col"><strong>${fmtNum(r.inKindQty)}</strong></td>
           <td class="col-cell-input">
-            <input type="number" min="0" step="1" class="cell-num-input recover app3-cash-input ${r.cashQty > 0 ? "nonzero" : ""}"
+            <input type="number" min="0" step="any" class="cell-num-input recover app3-cash-input ${r.cashQty > 0 ? "nonzero" : ""}"
               data-row-key="${esc(r.rowKey)}" value="${r.cashQty === 0 ? "" : r.cashQty}" placeholder="0" />
           </td>
           <td class="text-right font-mono">${fmtThousand(r.unitPriceThousand)}</td>

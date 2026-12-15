@@ -106,7 +106,7 @@
                   <span class="badge badge-neutral">${(snap.entitlementPackages || []).length} gói</span>
                 </div>
                 <div class="schema-fields">
-                  <strong>Gói tiêu chuẩn:</strong> Rule Engine khớp theo <code>rankGroups</code>, <code>categories</code>, <code>genders</code>, <code>climateZones</code>, <code>timeRule</code> (Nhập ngũ/PH-CCĐ/Thâm niên) kèm định mức mặt hàng.<br/>
+                  <strong>Gói tiêu chuẩn:</strong> Rule Engine khớp theo <code>rankGroups</code>, <code>categories</code>, <code>genders</code>, <code>climateZones</code>, <code>timeRule</code> (Nhập ngũ/PH-CCĐ/Thâm niên) kèm định mức/năm và tỷ lệ % quân số hưởng (<code>entitlementRatio</code>).<br/>
                   <strong>Ngoại lệ &amp; Lịch sử:</strong> Lưu điều chỉnh tay theo từng quân nhân và nhật ký biến động bất biến.
                 </div>
               </div>

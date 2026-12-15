@@ -101,15 +101,16 @@
       const pIssue = pEntry.issue || {};
       const pRecover = pEntry.recover || {};
 
+      const roundQ = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
       issueItems.forEach((it) => {
-        const q = Number(pIssue[it.id]) || 0;
-        pageIssue[it.id] += q;
-        totalIssue[it.id] += q;
+        const q = roundQ(pIssue[it.id]);
+        pageIssue[it.id] = roundQ(pageIssue[it.id] + q);
+        totalIssue[it.id] = roundQ(totalIssue[it.id] + q);
       });
       recoverItems.forEach((it) => {
-        const q = Number(pRecover[it.id]) || 0;
-        pageRecover[it.id] += q;
-        totalRecover[it.id] += q;
+        const q = roundQ(pRecover[it.id]);
+        pageRecover[it.id] = roundQ(pageRecover[it.id] + q);
+        totalRecover[it.id] = roundQ(totalRecover[it.id] + q);
       });
 
       renderRows.push({
@@ -153,16 +154,16 @@
       let rowTotal = 0;
 
       people.forEach((p) => {
-        const q = Number((entries[p.id] && entries[p.id].issue && entries[p.id].issue[it.id]) || 0);
+        const q = Math.round((Number((entries[p.id] && entries[p.id].issue && entries[p.id].issue[it.id]) || 0)) * 10000) / 10000;
         if (q <= 0) return;
-        rowTotal += q;
+        rowTotal = Math.round((rowTotal + q) * 10000) / 10000;
 
         let sz = "";
         if (it.sizeGroup === "Quân phục") sz = p.uniformSize || "4b";
         else if (it.sizeGroup === "Giày dép") sz = String(p.shoeSize || "40");
         else if (it.sizeGroup === "Mũ") sz = String(p.hatSize || "56");
 
-        if (sz) counts[sz] = (counts[sz] || 0) + q;
+        if (sz) counts[sz] = Math.round(((counts[sz] || 0) + q) * 10000) / 10000;
       });
 
       if (it.sizeGroup === "Không cỡ số") {
@@ -328,7 +329,7 @@
         const val = Number(row.issue[it.id]) || 0;
         return `
           <td class="col-cell-input">
-            <input type="number" min="0" step="1" class="cell-num-input ${val > 0 ? "nonzero" : ""}"
+            <input type="number" min="0" step="any" class="cell-num-input ${val > 0 ? "nonzero" : ""}"
               data-pid="${esc(p.id)}" data-side="issue" data-iid="${esc(it.id)}"
               value="${val === 0 ? "" : val}" placeholder="0" aria-label="${esc(p.fullName)} - ${esc(it.name)}" />
           </td>
@@ -339,7 +340,7 @@
         const val = Number(row.recover[it.id]) || 0;
         return `
           <td class="col-cell-input ${idx === 0 ? "col-recover-start" : ""}">
-            <input type="number" min="0" step="1" class="cell-num-input recover ${val > 0 ? "nonzero" : ""}"
+            <input type="number" min="0" step="any" class="cell-num-input recover ${val > 0 ? "nonzero" : ""}"
               data-pid="${esc(p.id)}" data-side="recover" data-iid="${esc(it.id)}"
               value="${val === 0 ? "" : val}" placeholder="0" aria-label="Thu hồi ${esc(p.fullName)} - ${esc(it.name)}" />
           </td>
@@ -611,7 +612,10 @@
       if (side === "note") {
         activeBatch.entries[pid].note = inputEl.value;
       } else {
-        const val = Math.max(0, parseInt(inputEl.value, 10) || 0);
+        const rawVal = Number(inputEl.value);
+        const val = (Number.isFinite(rawVal) && rawVal > 0)
+          ? Math.round(rawVal * 10000) / 10000
+          : 0;
         if (!activeBatch.entries[pid][side]) activeBatch.entries[pid][side] = {};
         activeBatch.entries[pid][side][iid] = val;
         if (side === "issue") {
