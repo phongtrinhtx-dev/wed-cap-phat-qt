@@ -752,7 +752,14 @@
     const items = Array.isArray(pkg.items)
       ? pkg.items.map(normalizePkgItemLine).filter((x) => x && x.quantity > 0)
       : [];
-    return Object.assign({}, pkg, { items });
+    const allocationGroups = Array.isArray(pkg.allocationGroups)
+      ? (global.QTRuleEngine && global.QTRuleEngine.normalizeAllocationGroups
+        ? global.QTRuleEngine.normalizeAllocationGroups(pkg.allocationGroups, items)
+        : pkg.allocationGroups)
+      : undefined;
+    return allocationGroups !== undefined
+      ? Object.assign({}, pkg, { items, allocationGroups })
+      : Object.assign({}, pkg, { items });
   }
 
   // --- CRUD: Entitlement Packages, Overrides & History ---
@@ -783,6 +790,18 @@
       throw new Error("Gói tiêu chuẩn phải có ít nhất 1 mặt hàng với số lượng > 0.");
     }
 
+    const existingPkg = payload.id
+      ? state.cache.entitlementPackages.find((p) => p.id === payload.id)
+      : null;
+    if (payload.id && !existingPkg) throw new Error("Không tìm thấy gói tiêu chuẩn.");
+
+    const rawGroups = payload.allocationGroups !== undefined
+      ? payload.allocationGroups
+      : (existingPkg && Array.isArray(existingPkg.allocationGroups) ? existingPkg.allocationGroups : []);
+    const allocationGroups = global.QTRuleEngine && global.QTRuleEngine.normalizeAllocationGroups
+      ? global.QTRuleEngine.normalizeAllocationGroups(rawGroups, items)
+      : (Array.isArray(rawGroups) ? rawGroups : []);
+
     const now = nowIso();
     const baseData = {
       year,
@@ -793,6 +812,7 @@
       isActive,
       conditions: payload.conditions || {},
       items,
+      allocationGroups,
       note: String(payload.note || "").trim(),
       updatedAt: now
     };
@@ -800,7 +820,6 @@
     let record;
     if (payload.id) {
       const idx = state.cache.entitlementPackages.findIndex((p) => p.id === payload.id);
-      if (idx === -1) throw new Error("Không tìm thấy gói tiêu chuẩn.");
       record = Object.assign({}, state.cache.entitlementPackages[idx], baseData);
       state.cache.entitlementPackages[idx] = record;
     } else {
@@ -846,6 +865,7 @@
       isActive: src.isActive,
       conditions: JSON.parse(JSON.stringify(src.conditions || {})),
       items: JSON.parse(JSON.stringify(src.items || [])),
+      allocationGroups: JSON.parse(JSON.stringify(src.allocationGroups || [])),
       note: src.note ? `${src.note} (Nhân bản từ ${src.code})` : `Nhân bản từ gói ${src.code} năm ${src.year}`
     });
   }
@@ -866,9 +886,10 @@
     return { created, skipped };
   }
 
-  async function savePersonnelOverride(year, personnelId, adjustments, reasonSummary, actor) {
+  async function savePersonnelOverride(year, personnelId, adjustments, reasonSummary, actor, extraOpts) {
     const yr = Number(year);
     const now = nowIso();
+    const opts = extraOpts || {};
     const existingIdx = state.cache.entitlementOverrides.findIndex(
       (o) => o.personnelId === personnelId && Number(o.year) === yr
     );
@@ -881,7 +902,7 @@
     }
 
     const roundQ = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
-    const cleanedAdj = adjustments
+    const cleanedAdj = (adjustments || [])
       .filter((a) => a && a.itemId)
       .map((a) => ({
         itemId: String(a.itemId),
@@ -889,6 +910,11 @@
         finalQty: Math.max(0, roundQ(a.finalQty)),
         reason: String(a.reason || reasonSummary || "Điều chỉnh thủ công").trim()
       }));
+
+    // Preserve existing groupSelections unless explicitly overridden
+    const cleanedGroupSelections = opts.groupSelections !== undefined
+      ? (Array.isArray(opts.groupSelections) ? opts.groupSelections : [])
+      : (existing && Array.isArray(existing.groupSelections) ? existing.groupSelections : []);
 
     // Build history records for changed lines
     const historyEntries = [];
@@ -914,7 +940,7 @@
       }
     }
 
-    if (cleanedAdj.length === 0) {
+    if (cleanedAdj.length === 0 && cleanedGroupSelections.length === 0) {
       if (existing) {
         state.cache.entitlementOverrides.splice(existingIdx, 1);
         await idbDelete("entitlementOverrides", existing.id);
@@ -925,6 +951,7 @@
         year: yr,
         personnelId,
         adjustments: cleanedAdj,
+        groupSelections: cleanedGroupSelections,
         updatedAt: now
       };
       if (existingIdx >= 0) {
@@ -943,6 +970,147 @@
     await syncOpenDistributionBatches({ year: yr, updatedPersonId: personnelId });
     await saveMetaKey("lastUpdated", now);
     return historyEntries.length;
+  }
+
+  async function setPersonnelGroupOption(year, personnelId, pkgId, groupId, selectedOptionId, reason, actor) {
+    const yr = Number(year);
+    const now = nowIso();
+    const pkg = state.cache.entitlementPackages.find((p) => p.id === pkgId);
+    const group = pkg && Array.isArray(pkg.allocationGroups)
+      ? pkg.allocationGroups.find((g) => g.groupId === groupId)
+      : null;
+    if (!pkg || !group) throw new Error("Không tìm thấy nhóm cấp phát ràng buộc.");
+
+    const person = state.cache.personnel.find((p) => p.id === personnelId);
+    if (!person) throw new Error("Không tìm thấy quân nhân.");
+
+    const unitMap = new Map(state.cache.units.map((u) => [u.id, u]));
+    const itemsMap = new Map(state.cache.items.map((i) => [i.id, i]));
+
+    // Evaluate BEFORE change for audit trail
+    const allocMap = global.QTRuleEngine.buildCohortAllocation(state.cache.personnel, yr, {
+      packages: state.cache.entitlementPackages || [],
+      unitMap
+    });
+    const beforeEv = global.QTRuleEngine.evaluatePersonnelEntitlement(person, yr, {
+      packages: state.cache.entitlementPackages || [],
+      overrides: state.cache.entitlementOverrides || [],
+      itemsMap,
+      unitMap,
+      allocationMap: allocMap,
+      getPriceFn: null
+    });
+    const beforeGrp = (beforeEv.groupAllocations || []).find(
+      (g) => g.pkgId === pkgId && g.groupId === groupId
+    );
+    const beforeOptName = beforeGrp ? beforeGrp.selectedOptionName : "Tự động";
+    const beforeQtyByItem = new Map(beforeEv.lines.map((l) => [l.itemId, l.finalQty]));
+
+    const existingIdx = state.cache.entitlementOverrides.findIndex(
+      (o) => o.personnelId === personnelId && Number(o.year) === yr
+    );
+    const existing = existingIdx >= 0 ? state.cache.entitlementOverrides[existingIdx] : null;
+    let nextSelections = existing && Array.isArray(existing.groupSelections)
+      ? existing.groupSelections.filter((s) => !(s.groupId === groupId && (!s.pkgId || s.pkgId === pkgId)))
+      : [];
+
+    const isAutoRevert = selectedOptionId === "__AUTO__";
+    const normalizedOptId = (!selectedOptionId || selectedOptionId === "NONE") ? null : String(selectedOptionId);
+    if (!isAutoRevert) {
+      nextSelections.push({
+        pkgId,
+        groupId,
+        selectedOptionId: normalizedOptId,
+        reason: String(reason || "Đổi tổ hợp cấp phát").trim(),
+        updatedAt: now
+      });
+    }
+
+    // Clear manual per-item adjustments on items belonging to this group so the bundle applies cleanly
+    const groupItemIds = new Set();
+    (group.options || []).forEach((o) => {
+      (o.itemIds || []).forEach((iid) => groupItemIds.add(iid));
+    });
+    const nextAdjustments = existing && Array.isArray(existing.adjustments)
+      ? existing.adjustments.filter((a) => !groupItemIds.has(a.itemId))
+      : [];
+
+    if (nextAdjustments.length === 0 && nextSelections.length === 0) {
+      if (existing) {
+        state.cache.entitlementOverrides.splice(existingIdx, 1);
+        await idbDelete("entitlementOverrides", existing.id);
+      }
+    } else {
+      const record = {
+        id: existing ? existing.id : uid("ovr"),
+        year: yr,
+        personnelId,
+        adjustments: nextAdjustments,
+        groupSelections: nextSelections,
+        updatedAt: now
+      };
+      if (existingIdx >= 0) {
+        state.cache.entitlementOverrides[existingIdx] = record;
+      } else {
+        state.cache.entitlementOverrides.push(record);
+      }
+      await idbPut("entitlementOverrides", record);
+    }
+
+    // Evaluate AFTER change for exact item transitions & audit history
+    const afterEv = global.QTRuleEngine.evaluatePersonnelEntitlement(person, yr, {
+      packages: state.cache.entitlementPackages || [],
+      overrides: state.cache.entitlementOverrides || [],
+      itemsMap,
+      unitMap,
+      allocationMap: allocMap,
+      getPriceFn: null
+    });
+    const afterGrp = (afterEv.groupAllocations || []).find(
+      (g) => g.pkgId === pkgId && g.groupId === groupId
+    );
+    const afterOptName = afterGrp ? afterGrp.selectedOptionName : "Không nhận nhóm";
+    const afterQtyByItem = new Map(afterEv.lines.map((l) => [l.itemId, l.finalQty]));
+
+    const reasonText = String(reason || `Đổi tổ hợp [${group.groupName}]: ${beforeOptName} → ${afterOptName}`).trim();
+    for (const iid of groupItemIds) {
+      const oldQty = beforeQtyByItem.get(iid) || 0;
+      const newQty = afterQtyByItem.get(iid) || 0;
+      if (Math.abs(oldQty - newQty) > 1e-6) {
+        const hist = {
+          id: uid("ehist"),
+          year: yr,
+          personnelId,
+          timestamp: now,
+          actionType: "Đổi tổ hợp cấp phát",
+          groupId,
+          selectedOptionId: afterGrp ? afterGrp.selectedOptionId : null,
+          itemId: iid,
+          oldQty,
+          newQty,
+          reason: reasonText,
+          actor: actor || "Cán bộ Quân nhu"
+        };
+        state.cache.entitlementHistory.push(hist);
+        await idbPut("entitlementHistory", hist);
+      }
+    }
+
+    // Clear manualIssue lock on items belonging to this group in open batches of same year
+    // so syncOpenDistributionBatches updates both added and removed bundled items
+    state.cache.distributionBatches.forEach((b) => {
+      if (b.status === "Đã chốt sổ" || Number(b.year) !== yr) return;
+      const entry = b.entries && b.entries[personnelId];
+      if (entry && entry.manualIssue) {
+        groupItemIds.forEach((iid) => {
+          delete entry.manualIssue[iid];
+        });
+      }
+    });
+
+    await syncOpenDistributionBatches({ year: yr, updatedPersonId: personnelId });
+    await saveMetaKey("lastUpdated", now);
+    return afterGrp || null;
   }
 
   async function resetPersonnelOverride(year, personnelId, reason) {
@@ -968,6 +1136,27 @@
       };
       state.cache.entitlementHistory.push(hist);
       await idbPut("entitlementHistory", hist);
+    }
+
+    if (Array.isArray(existing.groupSelections) && existing.groupSelections.length > 0) {
+      for (const gs of existing.groupSelections) {
+        const hist = {
+          id: uid("ehist"),
+          year: yr,
+          personnelId,
+          timestamp: now,
+          actionType: "Khôi phục tổ hợp tự động",
+          groupId: gs.groupId,
+          selectedOptionId: gs.selectedOptionId || null,
+          itemId: "",
+          oldQty: 0,
+          newQty: 0,
+          reason: reason || `Khôi phục nhóm ${gs.groupId} về phân bổ tự động`,
+          actor: "Cán bộ Quân nhu"
+        };
+        state.cache.entitlementHistory.push(hist);
+        await idbPut("entitlementHistory", hist);
+      }
     }
 
     state.cache.entitlementOverrides = state.cache.entitlementOverrides.filter((o) => o.id !== existing.id);
@@ -1009,6 +1198,7 @@
       personnelIds: Array.isArray(payload.personnelIds) ? payload.personnelIds : [],
       issueItemIds,
       recoverItemIds,
+      includeDischarged: Boolean(payload.includeDischarged),
       rowsPerPage: parseInt(payload.rowsPerPage, 10) || 15,
       entries: payload.entries || {},
       status: String(payload.status || "Đang lập"),
@@ -1148,7 +1338,7 @@
           includeDischarged: Boolean(batch.includeDischarged)
         });
         pids.forEach((pid) => {
-          if (allocationMap.size === 0 && options.updatedPersonId && options.updatedPersonId !== pid && !options.year && !options.forceAll) {
+          if (allocationMap.size === 0 && (!allocationMap._groupAllocations || allocationMap._groupAllocations.size === 0) && options.updatedPersonId && options.updatedPersonId !== pid && !options.year && !options.forceAll) {
             return;
           }
           const p = personnelMap.get(pid);
@@ -1181,7 +1371,22 @@
             }
           });
 
-          entries[pid] = Object.assign({}, prevEntry, { issue: nextIssue });
+          const nextGroupAlloc = (ev.groupAllocations || []).map((g) => ({
+            pkgId: g.pkgId,
+            groupId: g.groupId,
+            groupName: g.groupName,
+            selectedOptionId: g.selectedOptionId,
+            selectedOptionName: g.selectedOptionName,
+            isManual: Boolean(g.isManual)
+          }));
+          if (JSON.stringify(prevEntry.groupAllocations || []) !== JSON.stringify(nextGroupAlloc)) {
+            changed = true;
+          }
+
+          entries[pid] = Object.assign({}, prevEntry, {
+            issue: nextIssue,
+            groupAllocations: nextGroupAlloc
+          });
         });
       }
 
@@ -1474,6 +1679,7 @@
     cloneEntitlementPackage,
     cloneYearPackages,
     savePersonnelOverride,
+    setPersonnelGroupOption,
     resetPersonnelOverride,
     saveDistributionBatch,
     deleteDistributionBatch,

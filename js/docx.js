@@ -221,7 +221,8 @@
     const issueItems = model.issueItems || [];
     const recoverItems = model.recoverItems || [];
     const totalItemCols = issueItems.length + recoverItems.length;
-    const fullCols = 9 + totalItemCols;
+    const hasGroups = Boolean(model.hasAllocationGroups);
+    const fullCols = 9 + (hasGroups ? 1 : 0) + totalItemCols;
 
     const buildHeaderRows = () => {
       const r1 = [
@@ -233,6 +234,9 @@
       ];
       if (totalItemCols > 0) {
         r1.push(wCell("MẶT HÀNG CẤP PHÁT, THU HỒI", { bold: true, align: "center", fill: "EDF2EE", colSpan: totalItemCols, size: 17 }));
+      }
+      if (hasGroups) {
+        r1.push(wCell("Tổ hợp cấp phát", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 17 }));
       }
       r1.push(wCell("Ký nhận", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 17 }));
       r1.push(wCell("Ghi chú", { bold: true, align: "center", fill: "EDF2EE", vMerge: "restart", size: 17 }));
@@ -250,6 +254,9 @@
       if (recoverItems.length > 0) {
         r2.push(wCell("THU HỒI", { bold: true, align: "center", fill: "FDE6D8", color: "9A3412", colSpan: recoverItems.length, size: 17 }));
       }
+      if (hasGroups) {
+        r2.push(wCell("", { vMerge: "continue", fill: "EDF2EE" }));
+      }
       r2.push(wCell("", { vMerge: "continue", fill: "EDF2EE" }));
       r2.push(wCell("", { vMerge: "continue", fill: "EDF2EE" }));
 
@@ -263,10 +270,13 @@
         wCell("Mũ", { bold: true, align: "center", fill: "EDF2EE", size: 16 }),
         ...issueItems.map((it) => {
           const rm = model.itemRatioMap && model.itemRatioMap[it.id];
+          const grpList = (model.itemGroupMap && model.itemGroupMap[it.id]) || [];
           const ratioTxt = rm && rm.minRatio < 100 ? `\n[TL ${rm.ratioLabel}: ${rm.receivedCount}/${rm.eligibleCount} QN]` : "";
-          return wCell(`${it.name}\n(${it.unitOfMeasure})${ratioTxt}`, { bold: true, align: "center", fill: "F0F9F3", size: 15 });
+          const grpTxt = grpList.length > 0 ? `\n[${grpList.map((g) => g.optionName).join(", ")}]` : "";
+          return wCell(`${it.name}\n(${it.unitOfMeasure})${ratioTxt}${grpTxt}`, { bold: true, align: "center", fill: "F0F9F3", size: 15 });
         }),
         ...recoverItems.map((it) => wCell(`${it.name}\n(${it.unitOfMeasure})`, { bold: true, align: "center", fill: "FFF7ED", size: 15 })),
+        ...(hasGroups ? [wCell("", { vMerge: "continue", fill: "EDF2EE" })] : []),
         wCell("", { vMerge: "continue", fill: "EDF2EE" }),
         wCell("", { vMerge: "continue", fill: "EDF2EE" })
       ];
@@ -288,6 +298,7 @@
           wCell(row.label, { bold: true, align: "right", fill, colSpan: 7, size: 17 }),
           ...issueItems.map((it) => wCell(row.issue[it.id] || 0, { bold: true, align: "right", fill, size: 17 })),
           ...recoverItems.map((it) => wCell(row.recover[it.id] || 0, { bold: true, align: "right", fill, size: 17 })),
+          ...(hasGroups ? [wCell("", { fill })] : []),
           wCell("", { fill }),
           wCell("", { fill })
         ]);
@@ -303,6 +314,7 @@
           wCell(p.hatSize || "", { align: "center", size: 17 }),
           ...issueItems.map((it) => wCell((Number(row.issue[it.id]) || 0) || "", { align: "right", size: 17 })),
           ...recoverItems.map((it) => wCell((Number(row.recover[it.id]) || 0) || "", { align: "right", size: 17 })),
+          ...(hasGroups ? [wCell(row.groupSummaryText || "—", { align: "center", size: 16 })] : []),
           wCell("", { size: 17 }),
           wCell(row.note || "", { size: 16 })
         ]);

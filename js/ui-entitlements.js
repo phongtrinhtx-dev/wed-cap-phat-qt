@@ -385,6 +385,12 @@
         return `<span class="badge ${cls}" style="margin:1px 2px;">${esc(pkg.name)}</span>`;
       }).join("") || '<span class="badge badge-red">Chưa khớp gói nào</span>';
 
+      const grpBadges = (ev.groupAllocations || []).map((g) => {
+        const tone = g.selectedOptionId ? (g.isManual ? "badge-amber" : "badge-green") : "badge-neutral";
+        const suffix = g.isManual ? " (Chọn tay)" : "";
+        return `<span class="badge ${tone}" style="margin:2px 2px 0 0;" title="${esc(g.groupName)}">🔗 ${esc(g.selectedOptionName)}${suffix}</span>`;
+      }).join("");
+
       const milestoneNote = [
         `NN: ${p.enlistYear} (${p.enlistBatch})`,
         p.firstCommissionYear ? `PH/CCĐ: ${p.firstCommissionYear}` : null
@@ -404,7 +410,7 @@
             <div>${esc(milestoneNote)}</div>
             <div class="hint-text">${esc(p.status)}</div>
           </td>
-          <td>${pkgBadges}</td>
+          <td>${pkgBadges}${grpBadges ? `<div style="margin-top:3px;">${grpBadges}</div>` : ""}</td>
           <td class="text-right">
             <strong>${ev.lines.length}</strong> MH · <strong>${ev.totalQty}</strong> ĐV
           </td>
@@ -551,6 +557,23 @@
       reason: l.overrideReason || ""
     }));
 
+    // Track allocationGroups selections per (pkgId, groupId)
+    const initialGroupSelections = (ev.groupAllocations || []).map((g) => ({
+      pkgId: g.pkgId,
+      pkgName: g.pkgName,
+      groupId: g.groupId,
+      groupName: g.groupName,
+      autoOptionId: g.autoOptionId,
+      selectedOptionId: g.selectedOptionId,
+      selectedOptionName: g.selectedOptionName,
+      isManual: Boolean(g.isManual),
+      options: g.options || [],
+      initialModeValue: g.isManual ? (g.selectedOptionId || "NONE") : "__AUTO__"
+    }));
+    const workingGroupSelections = initialGroupSelections.map((g) => Object.assign({}, g, {
+      modeValue: g.initialModeValue
+    }));
+
     const matchedHtml = ev.matchedPackages.map(({ pkg, reasons }) => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 10px;background:var(--bg-muted);border:1px solid var(--border);border-radius:6px;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
         <div>
@@ -563,8 +586,8 @@
 
     const pctSkippedHtml = (ev.percentageSkipped && ev.percentageSkipped.length > 0)
       ? `<div class="hint-text" style="margin-top:6px;padding:6px 10px;background:var(--warning-soft);border-radius:6px;">
-          <strong>Định mức tỷ lệ &lt;100% QS (chưa phân bổ cá nhân này):</strong>
-          ${ev.percentageSkipped.map((x) => `${esc(x.itemName)} — Áp dụng theo tỷ lệ ${x.pct}% quân số đơn vị`).join("; ")}
+          <strong>Định mức tỷ lệ &lt;100% QS / Loại trừ (chưa phân bổ cá nhân này):</strong>
+          ${ev.percentageSkipped.map((x) => `${esc(x.itemName)} — ${x.groupName ? `${esc(x.groupName)} (${esc(x.optionName)})` : `Áp dụng theo tỷ lệ ${x.pct}% quân số đơn vị`}`).join("; ")}
         </div>`
       : "";
 
@@ -670,6 +693,15 @@
           ${pctSkippedHtml}
         </div>
 
+        ${workingGroupSelections.length > 0 ? `
+        <div class="card" style="margin-bottom:12px;border-color:var(--primary);">
+          <div class="card-header" style="background:var(--primary-soft);">
+            <span class="card-title">🔗 Nhóm cấp phát đi kèm / Loại trừ (&lt; 100%)</span>
+            <span class="hint-text">Đổi tổ hợp sẽ tự động thêm đủ món đi kèm và gỡ các món loại trừ</span>
+          </div>
+          <div style="padding:10px 12px;display:flex;flex-direction:column;gap:8px;" id="pe-groups-host"></div>
+        </div>` : ""}
+
         <div class="card" style="margin-bottom:12px;">
           <div class="card-header">
             <span class="card-title">Chi tiết Định mức &amp; Điều chỉnh ngoại lệ</span>
@@ -709,6 +741,104 @@
       `,
       confirmText: "Lưu hiệu chỉnh & Ghi lịch sử",
       onOpen: () => {
+        const renderGroupsSelector = () => {
+          const gHost = document.getElementById("pe-groups-host");
+          if (!gHost) return;
+          gHost.innerHTML = workingGroupSelections.map((g, gIdx) => {
+            const autoOpt = g.options.find((o) => o.optionId === g.autoOptionId);
+            const autoLabel = autoOpt ? autoOpt.optionName : "Không nhận nhóm";
+            const effOptId = g.modeValue === "__AUTO__" ? g.autoOptionId : (g.modeValue === "NONE" ? null : g.modeValue);
+            const effOpt = g.options.find((o) => o.optionId === effOptId) || null;
+            const includedNames = effOpt
+              ? effOpt.itemIds.map((iid) => {
+                const it = itemsMap.get(iid);
+                return it ? it.name : iid;
+              })
+              : [];
+
+            return `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;background:var(--bg-muted);border:1px solid var(--border);border-radius:6px;">
+                <div style="flex:1;min-width:220px;">
+                  <div style="font-weight:600;">${esc(g.groupName)} <span class="hint-text">(${esc(g.pkgName)})</span></div>
+                  <div class="hint-text" style="margin-top:2px;">
+                    ${includedNames.length > 0
+                ? `Đi kèm: <strong>${includedNames.map((n) => esc(n)).join(" + ")}</strong>`
+                : "<em>Không nhận mặt hàng nào trong nhóm này</em>"}
+                  </div>
+                </div>
+                <select class="select" data-pe-grp="${gIdx}" style="min-width:240px;">
+                  <option value="__AUTO__" ${g.modeValue === "__AUTO__" ? "selected" : ""}>🤖 Tự động (${esc(autoLabel)})</option>
+                  ${g.options.map((o) => `
+                    <option value="${esc(o.optionId)}" ${g.modeValue === o.optionId ? "selected" : ""}>
+                      ${esc(o.optionName)} (${o.ratio}% · ${o.itemIds.length} MH)
+                    </option>
+                  `).join("")}
+                  <option value="NONE" ${g.modeValue === "NONE" ? "selected" : ""}>🚫 Không nhận nhóm này</option>
+                </select>
+              </div>
+            `;
+          }).join("");
+
+          gHost.querySelectorAll("[data-pe-grp]").forEach((sel) => {
+            sel.addEventListener("change", () => {
+              const gIdx = Number(sel.dataset.peGrp);
+              const g = workingGroupSelections[gIdx];
+              g.modeValue = sel.value;
+
+              const effOptId = g.modeValue === "__AUTO__" ? g.autoOptionId : (g.modeValue === "NONE" ? null : g.modeValue);
+              const matchedPkgEntry = ev.matchedPackages.find((m) => m.pkg.id === g.pkgId);
+              const pkg = matchedPkgEntry ? matchedPkgEntry.pkg : null;
+              const pkgLineMap = new Map();
+              if (pkg && Array.isArray(pkg.items)) {
+                pkg.items.forEach((rawLine) => {
+                  const norm = global.QTRuleEngine.normalizePackageLine(rawLine);
+                  if (norm) pkgLineMap.set(norm.itemId, norm);
+                });
+              }
+
+              // Remove items from unselected options, add/set items of newly selected option
+              const allGroupItemIds = new Set();
+              g.options.forEach((o) => o.itemIds.forEach((iid) => allGroupItemIds.add(iid)));
+              const selectedOpt = g.options.find((o) => o.optionId === effOptId) || null;
+              const selectedSet = new Set(selectedOpt ? selectedOpt.itemIds : []);
+
+              for (let i = workingLines.length - 1; i >= 0; i--) {
+                if (allGroupItemIds.has(workingLines[i].itemId) && !selectedSet.has(workingLines[i].itemId)) {
+                  workingLines.splice(i, 1);
+                }
+              }
+              selectedSet.forEach((iid) => {
+                const norm = pkgLineMap.get(iid);
+                const targetQty = norm ? norm.quantity : 1;
+                const existing = workingLines.find((l) => l.itemId === iid);
+                const optLabel = `${g.groupName}: ${selectedOpt.optionName}${g.modeValue !== "__AUTO__" ? " [Chọn tay]" : ""}`;
+                if (existing) {
+                  existing.baseQty = targetQty;
+                  existing.finalQty = targetQty;
+                  existing.sources = [optLabel];
+                  existing.reason = "";
+                } else {
+                  const item = itemsMap.get(iid);
+                  const priceObj = global.QTDB.getCurrentItemPrice(iid, `${year}-12-31`);
+                  workingLines.push({
+                    itemId: iid,
+                    item,
+                    baseQty: targetQty,
+                    finalQty: targetQty,
+                    unitPrice: priceObj ? Number(priceObj.unitPrice) || 0 : 0,
+                    sources: [optLabel],
+                    reason: ""
+                  });
+                }
+              });
+
+              renderGroupsSelector();
+              renderLinesTable();
+            });
+          });
+        };
+
+        renderGroupsSelector();
         renderLinesTable();
 
         const pePicker = mountSearchableItemPicker({
@@ -753,6 +883,26 @@
       },
       onConfirm: async () => {
         const defaultReason = document.getElementById("pe-summary-reason").value.trim() || "Điều chỉnh định mức cá nhân";
+
+        // Apply any changed mutually-exclusive group selections first
+        for (const g of workingGroupSelections) {
+          if (g.modeValue !== g.initialModeValue) {
+            await global.QTDB.setPersonnelGroupOption(
+              year,
+              p.id,
+              g.pkgId,
+              g.groupId,
+              g.modeValue,
+              defaultReason
+            );
+          }
+        }
+
+        const groupOwnedItemIds = new Set();
+        workingGroupSelections.forEach((g) => {
+          g.options.forEach((o) => o.itemIds.forEach((iid) => groupOwnedItemIds.add(iid)));
+        });
+
         const adjustments = workingLines
           .filter((l) => Math.abs(l.finalQty - l.baseQty) > 1e-6)
           .map((l) => ({
@@ -766,8 +916,8 @@
         global.QTApp.closeModal();
         global.QTApp.refreshAll();
         global.QTApp.toast(
-          changedCount > 0
-            ? `Đã lưu hiệu chỉnh tiêu chuẩn và ghi ${changedCount} mục vào lịch sử.`
+          changedCount > 0 || workingGroupSelections.some((g) => g.modeValue !== g.initialModeValue)
+            ? "Đã lưu hiệu chỉnh tiêu chuẩn / tổ hợp cấp phát và ghi lịch sử."
             : "Đã cập nhật trạng thái tiêu chuẩn."
         );
       }
@@ -795,6 +945,9 @@
         return s + Math.round(norm.quantity * (norm.entitlementRatio / 100) * (pr ? Number(pr.unitPrice) || 0 : 0) * 100) / 100;
       }, 0);
 
+      const groupIdx = global.QTRuleEngine.getPackageGroupItemIndex(pkg);
+      const groupCount = Array.isArray(pkg.allocationGroups) ? pkg.allocationGroups.length : 0;
+
       const itemBadges = (pkg.items || []).slice(0, 4).map((rawLine) => {
         const norm = global.QTRuleEngine.normalizePackageLine(rawLine);
         if (!norm) return "";
@@ -803,8 +956,13 @@
         const ratioBadge = norm.entitlementRatio < 100
           ? `<span class="badge badge-amber" style="margin-left:3px;">${norm.quantity} ${esc(uom)}/năm · ${norm.entitlementRatio}% QS</span>`
           : `<span class="badge badge-neutral" style="margin-left:3px;">${norm.quantity} ${esc(uom)}/năm · 100% QS</span>`;
-        return `<div style="margin-bottom:2px;"><span>${esc(it ? it.name : norm.itemId)}</span>${ratioBadge}</div>`;
-      }).join("") + ((pkg.items || []).length > 4 ? `<div class="hint-text">+${pkg.items.length - 4} mặt hàng nữa</div>` : "");
+        const grpInfo = groupIdx.get(norm.itemId);
+        const grpBadge = grpInfo
+          ? `<span class="badge badge-blue" style="margin-left:3px;" title="${esc(grpInfo.group.groupName)}">🔗 ${esc(grpInfo.option.optionName)} (${grpInfo.option.ratio}%)</span>`
+          : "";
+        return `<div style="margin-bottom:2px;"><span>${esc(it ? it.name : norm.itemId)}</span>${ratioBadge}${grpBadge}</div>`;
+      }).join("") + ((pkg.items || []).length > 4 ? `<div class="hint-text">+${pkg.items.length - 4} mặt hàng nữa</div>` : "") +
+        (groupCount > 0 ? `<div style="margin-top:3px;"><span class="badge badge-green">🔗 ${groupCount} nhóm đi kèm / loại trừ</span></div>` : "");
 
       return `
         <tr>
@@ -976,7 +1134,13 @@
     const workingItems = ((pkg && pkg.items) || [])
       .map((l) => global.QTRuleEngine.normalizePackageLine(l))
       .filter(Boolean);
+    const workingGroups = global.QTRuleEngine.normalizeAllocationGroups(
+      (pkg && pkg.allocationGroups) || [],
+      workingItems
+    );
     const itemsMap = new Map(snap.items.map((i) => [i.id, i]));
+    let activeModalTab = "info"; // "info" | "groups"
+    let ratioConfirmChecked = false;
 
     const checkboxGroup = (name, values, selectedArr) => {
       const sel = new Set(selectedArr || []);
@@ -995,10 +1159,264 @@
       return Math.round((Number(unitPrice) || 0) * (Number(qty) || 0) * ((Number(ratio) || 100) / 100) * 100) / 100;
     }
 
+    function pruneGroupsToWorkingItems() {
+      const validIds = new Set(workingItems.map((x) => x.itemId));
+      workingGroups.forEach((g) => {
+        (g.options || []).forEach((o) => {
+          o.itemIds = (o.itemIds || []).filter((id) => validIds.has(id));
+        });
+      });
+    }
+
+    function updateGroupTabBadge() {
+      const badgeEl = document.getElementById("pk-tab-groups-badge");
+      if (!badgeEl) return;
+      const val = global.QTRuleEngine.validateAllocationGroups(
+        { items: workingItems, allocationGroups: workingGroups },
+        itemsMap
+      );
+      if (val.errors.length > 0) {
+        badgeEl.className = "badge badge-red";
+        badgeEl.textContent = `${workingGroups.length} nhóm · ${val.errors.length} lỗi`;
+      } else if (val.warnings.length > 0) {
+        badgeEl.className = "badge badge-amber";
+        badgeEl.textContent = `${workingGroups.length} nhóm · Lưu ý`;
+      } else {
+        badgeEl.className = "badge badge-neutral";
+        badgeEl.textContent = `${workingGroups.length} nhóm`;
+      }
+    }
+
+    function renderAllocationGroupsPanel() {
+      const host = document.getElementById("pk-groups-panel");
+      if (!host) return;
+      pruneGroupsToWorkingItems();
+
+      const under100Items = workingItems.filter((l) => global.QTRuleEngine.normalizeRatio(l.entitlementRatio) < 100);
+      const val = global.QTRuleEngine.validateAllocationGroups(
+        { items: workingItems, allocationGroups: workingGroups },
+        itemsMap
+      );
+      const hasRatioDiffWarning = val.warnings.some((w) => w.type === "RATIO_UNDER_100" || w.type === "RATIO_OVER_100");
+      if (!hasRatioDiffWarning) ratioConfirmChecked = false;
+
+      const summaryMap = new Map(val.groupSummaries.map((s) => [s.groupId, s]));
+
+      const alertsHtml = [
+        ...val.errors.map((e) => `<div style="padding:8px 10px;border-radius:6px;background:var(--danger-soft);color:var(--danger);font-size:12.5px;margin-bottom:6px;">⛔ ${esc(e.message)}</div>`),
+        ...val.warnings.map((w) => `<div style="padding:8px 10px;border-radius:6px;background:var(--warning-soft);color:#92400e;font-size:12.5px;margin-bottom:6px;">⚠️ ${esc(w.message)}</div>`)
+      ].join("");
+
+      const ratioConfirmHtml = hasRatioDiffWarning
+        ? `
+          <div style="padding:10px 12px;border:1px solid #d97706;background:#fffbeb;border-radius:6px;margin-bottom:10px;">
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#92400e;cursor:pointer;">
+              <input type="checkbox" id="pk-ratio-confirm-chk" ${ratioConfirmChecked ? "checked" : ""} />
+              Tôi xác nhận chủ đích lưu nhóm với tổng tỷ lệ khác 100% (hệ thống sẽ phân bổ an toàn theo quy tắc đã cảnh báo)
+            </label>
+          </div>
+        `
+        : "";
+
+      const groupsHtml = workingGroups.map((grp, gIdx) => {
+        const gSum = summaryMap.get(grp.groupId) || { sumRatio: 0, ratioStatus: "UNDER_100", dupItems: [] };
+        const sumBadgeCls = gSum.ratioStatus === "EXACT_100"
+          ? "badge-green"
+          : (gSum.ratioStatus === "OVER_100" ? "badge-red" : "badge-amber");
+
+        // Build map of itemId -> optionNames within THIS group to highlight conflicts
+        const itemOptMap = new Map();
+        (grp.options || []).forEach((o) => {
+          (o.itemIds || []).forEach((iid) => {
+            if (!itemOptMap.has(iid)) itemOptMap.set(iid, []);
+            itemOptMap.get(iid).push(o.optionName);
+          });
+        });
+
+        const optionsHtml = (grp.options || []).map((opt, oIdx) => {
+          const selectedSet = new Set(opt.itemIds || []);
+          const itemChecksHtml = under100Items.length > 0
+            ? under100Items.map((line) => {
+              const it = itemsMap.get(line.itemId);
+              const isChecked = selectedSet.has(line.itemId);
+              const assignedOpts = itemOptMap.get(line.itemId) || [];
+              const otherOpts = assignedOpts.filter((n) => n !== opt.optionName || !isChecked);
+              const hasConflict = isChecked && assignedOpts.length > 1;
+              const conflictStyle = hasConflict ? "border-color:var(--danger);background:var(--danger-soft);" : "";
+              const otherHint = !isChecked && assignedOpts.length > 0
+                ? ` <small class="text-muted">[ở ${esc(assignedOpts.join(", "))}]</small>`
+                : (hasConflict ? ` <small style="color:var(--danger);font-weight:700;">[TRÙNG!]</small>` : "");
+
+              return `
+                <label class="chk-pill" style="${conflictStyle}">
+                  <input type="checkbox" data-grp-chk="${gIdx}" data-opt-idx="${oIdx}" value="${esc(line.itemId)}" ${isChecked ? "checked" : ""} />
+                  <span>${esc(it ? it.name : line.itemId)} <small class="text-muted">(${line.quantity} · ${line.entitlementRatio}%)</small>${otherHint}</span>
+                </label>
+              `;
+            }).join("")
+            : `<div class="hint-text">Chưa có mặt hàng nào trong gói có tỷ lệ % QS &lt; 100%. Hãy chỉnh tỷ lệ ở tab "Thông tin &amp; Mặt hàng".</div>`;
+
+          return `
+            <div style="border:1px solid var(--border);border-radius:6px;padding:10px;background:#fff;margin-top:8px;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+                <span class="badge badge-blue">${esc(opt.optionId)}</span>
+                <input class="input" style="flex:1;min-width:170px;" data-opt-name="${gIdx}" data-opt-idx="${oIdx}" value="${esc(opt.optionName)}" placeholder="Tên tổ hợp (VD: Tổ hợp A)" />
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <label style="font-size:12px;color:var(--text-secondary);">Tỷ lệ:</label>
+                  <input type="number" min="0" max="100" step="any" class="input" style="width:76px;text-align:right;" data-opt-ratio="${gIdx}" data-opt-idx="${oIdx}" value="${opt.ratio}" />
+                  <span style="font-weight:600;">%</span>
+                </div>
+                ${(grp.options || []).length > 1 ? `<button type="button" class="btn btn-soft-danger btn-sm" data-opt-del="${gIdx}" data-opt-idx="${oIdx}">Xóa</button>` : ""}
+              </div>
+              <div style="font-size:12px;color:var(--text-secondary);margin-bottom:5px;">Các mặt hàng đi kèm trong tổ hợp này (tick chọn):</div>
+              <div class="chk-grid">${itemChecksHtml}</div>
+            </div>
+          `;
+        }).join("");
+
+        return `
+          <div class="card" style="margin-bottom:12px;border:1px solid var(--border-strong);background:var(--bg-muted);">
+            <div style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:#eef4ef;">
+              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;">
+                <span class="badge badge-neutral font-mono">${esc(grp.groupId)}</span>
+                <input class="input" style="flex:1;font-weight:600;" data-grp-name="${gIdx}" value="${esc(grp.groupName)}" placeholder="Tên nhóm ràng buộc..." />
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge ${sumBadgeCls}">Tổng tỷ lệ: ${gSum.sumRatio}%</span>
+                <span class="badge badge-blue">Loại trừ lẫn nhau</span>
+                <button type="button" class="btn btn-outline btn-sm" data-opt-add="${gIdx}">+ Thêm Tổ hợp con</button>
+                <button type="button" class="btn btn-soft-danger btn-sm" data-grp-del="${gIdx}">Xóa nhóm</button>
+              </div>
+            </div>
+            <div style="padding:10px 12px;">
+              ${optionsHtml}
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      host.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div>
+            <strong>Cấu hình Nhóm cấp phát Đi kèm / Loại trừ lẫn nhau (khi % QS &lt; 100%)</strong>
+            <div class="hint-text">Hiện có <strong>${under100Items.length}</strong> mặt hàng có tỷ lệ &lt; 100% trong gói. Các mặt hàng cùng Tổ hợp được cấp đồng thời; các Tổ hợp trong cùng Nhóm loại trừ lẫn nhau.</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="pk-add-group-btn">+ Thêm Nhóm ràng buộc</button>
+        </div>
+        ${alertsHtml}
+        ${ratioConfirmHtml}
+        ${groupsHtml || `<div class="empty-state" style="padding:20px;border:1px dashed var(--border-strong);border-radius:8px;">Chưa có nhóm ràng buộc nào. Nếu gói có các mặt hàng &lt; 100% cần cấp đi kèm theo tổ hợp loại trừ nhau (VD: 50% Tổ hợp A / 50% Tổ hợp B), hãy nhấn <strong>"+ Thêm Nhóm ràng buộc"</strong>.</div>`}
+      `;
+
+      updateGroupTabBadge();
+
+      const confirmChk = document.getElementById("pk-ratio-confirm-chk");
+      if (confirmChk) {
+        confirmChk.addEventListener("change", () => {
+          ratioConfirmChecked = confirmChk.checked;
+        });
+      }
+
+      document.getElementById("pk-add-group-btn").addEventListener("click", () => {
+        const nextNum = workingGroups.length + 1;
+        let gid = `GRP-${String(nextNum).padStart(2, "0")}`;
+        while (workingGroups.some((g) => g.groupId === gid)) {
+          gid = `GRP-${String(nextNum + Math.floor(Math.random() * 90 + 10))}`;
+        }
+        workingGroups.push({
+          groupId: gid,
+          groupName: `Nhóm tổ hợp cấp phát ${nextNum} (50%/50%)`,
+          ruleType: "MUTUALLY_EXCLUSIVE",
+          options: [
+            { optionId: "OPT-A", optionName: "Tổ hợp A", ratio: 50, itemIds: [] },
+            { optionId: "OPT-B", optionName: "Tổ hợp B", ratio: 50, itemIds: [] }
+          ]
+        });
+        renderAllocationGroupsPanel();
+        renderPackageItems();
+      });
+
+      host.querySelectorAll("[data-grp-name]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          workingGroups[Number(inp.dataset.grpName)].groupName = inp.value;
+          updateGroupTabBadge();
+        });
+      });
+
+      host.querySelectorAll("[data-grp-del]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          workingGroups.splice(Number(btn.dataset.grpDel), 1);
+          renderAllocationGroupsPanel();
+          renderPackageItems();
+        });
+      });
+
+      host.querySelectorAll("[data-opt-add]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const g = workingGroups[Number(btn.dataset.optAdd)];
+          const idx = g.options.length;
+          const letter = String.fromCharCode(65 + (idx % 26));
+          let oid = `OPT-${letter}`;
+          while (g.options.some((o) => o.optionId === oid)) {
+            oid = `OPT-${letter}${idx + 1}`;
+          }
+          g.options.push({
+            optionId: oid,
+            optionName: `Tổ hợp ${letter}`,
+            ratio: 0,
+            itemIds: []
+          });
+          renderAllocationGroupsPanel();
+        });
+      });
+
+      host.querySelectorAll("[data-opt-del]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const g = workingGroups[Number(btn.dataset.optDel)];
+          g.options.splice(Number(btn.dataset.optIdx), 1);
+          renderAllocationGroupsPanel();
+          renderPackageItems();
+        });
+      });
+
+      host.querySelectorAll("[data-opt-name]").forEach((inp) => {
+        inp.addEventListener("input", () => {
+          const g = workingGroups[Number(inp.dataset.optName)];
+          g.options[Number(inp.dataset.optIdx)].optionName = inp.value;
+          updateGroupTabBadge();
+        });
+      });
+
+      host.querySelectorAll("[data-opt-ratio]").forEach((inp) => {
+        inp.addEventListener("change", () => {
+          const g = workingGroups[Number(inp.dataset.optRatio)];
+          g.options[Number(inp.dataset.optIdx)].ratio = global.QTRuleEngine.normalizeGroupRatio(inp.value);
+          renderAllocationGroupsPanel();
+          renderPackageItems();
+        });
+      });
+
+      host.querySelectorAll("[data-grp-chk]").forEach((chk) => {
+        chk.addEventListener("change", () => {
+          const g = workingGroups[Number(chk.dataset.grpChk)];
+          const opt = g.options[Number(chk.dataset.optIdx)];
+          const iid = chk.value;
+          if (chk.checked) {
+            if (!opt.itemIds.includes(iid)) opt.itemIds.push(iid);
+          } else {
+            opt.itemIds = opt.itemIds.filter((id) => id !== iid);
+          }
+          renderAllocationGroupsPanel();
+          renderPackageItems();
+        });
+      });
+    }
+
     function renderPackageItems() {
       const tbody = document.getElementById("pk-items-tbody");
       const totalEl = document.getElementById("pk-est-total");
       const yearVal = Number(document.getElementById("pk-year").value) || viewState.targetYear;
+      const grpIdx = global.QTRuleEngine.getPackageGroupItemIndex({ allocationGroups: workingGroups });
       let total = 0;
 
       tbody.innerHTML = workingItems.map((line, idx) => {
@@ -1008,11 +1426,19 @@
         const qtyNum = Number(line.quantity) || 0;
         const ratioNum = global.QTRuleEngine.normalizeRatio(line.entitlementRatio);
         line.entitlementRatio = ratioNum;
-        const subTotal = calcLineAvgCost(unitPrice, qtyNum, ratioNum);
+        const grpInfo = grpIdx.get(line.itemId);
+        const effectiveRatio = grpInfo ? grpInfo.option.ratio : ratioNum;
+        const subTotal = calcLineAvgCost(unitPrice, qtyNum, effectiveRatio);
         total += subTotal;
+        const grpTag = grpInfo
+          ? `<div><span class="badge badge-blue" style="margin-top:2px;">🔗 ${esc(grpInfo.group.groupId)}: ${esc(grpInfo.option.optionName)} (${grpInfo.option.ratio}%)</span></div>`
+          : "";
         return `
           <tr>
-            <td><strong>${it ? esc(it.name) : esc(line.itemId)}</strong> <span class="hint-text font-mono">${it ? esc(it.code) : ""}</span></td>
+            <td>
+              <strong>${it ? esc(it.name) : esc(line.itemId)}</strong> <span class="hint-text font-mono">${it ? esc(it.code) : ""}</span>
+              ${grpTag}
+            </td>
             <td>${it ? esc(it.unitOfMeasure) : ""}</td>
             <td style="width:120px;">
               <input type="number" min="0.01" step="any" class="input" style="width:92px;text-align:right;" data-pk-qty="${idx}" value="${qtyNum}" />
@@ -1025,7 +1451,7 @@
             </td>
             <td class="text-right">
               <div data-pk-sub="${idx}" style="font-weight:600;">${formatMoney(subTotal)}</div>
-              <div class="hint-text" style="font-size:11px;">${formatMoney(unitPrice)} × ${qtyNum} × ${ratioNum}%</div>
+              <div class="hint-text" style="font-size:11px;">${formatMoney(unitPrice)} × ${qtyNum} × ${effectiveRatio}%</div>
             </td>
             <td><input class="input" style="width:100%;" data-pk-note="${idx}" placeholder="Ghi chú..." value="${esc(line.note || "")}" /></td>
             <td class="td-actions"><button type="button" class="btn btn-soft-danger btn-sm" data-pk-del="${idx}">Xóa</button></td>
@@ -1034,21 +1460,25 @@
       }).join("") || `<tr><td colspan="7" class="empty-state">Chưa có mặt hàng nào trong gói. Hãy thêm ở phía dưới.</td></tr>`;
 
       if (totalEl) totalEl.textContent = formatMoney(total);
+      updateGroupTabBadge();
 
       const updateTotalsInPlace = () => {
         let running = 0;
+        const curGrpIdx = global.QTRuleEngine.getPackageGroupItemIndex({ allocationGroups: workingGroups });
         workingItems.forEach((line, i) => {
           const pr = global.QTDB.getCurrentItemPrice(line.itemId, `${yearVal}-12-31`);
           const unitPrice = pr ? Number(pr.unitPrice) || 0 : 0;
           const q = Number(line.quantity) || 0;
           const r = global.QTRuleEngine.normalizeRatio(line.entitlementRatio);
-          const sub = calcLineAvgCost(unitPrice, q, r);
+          const gInfo = curGrpIdx.get(line.itemId);
+          const effR = gInfo ? gInfo.option.ratio : r;
+          const sub = calcLineAvgCost(unitPrice, q, effR);
           running += sub;
           const subEl = tbody.querySelector(`[data-pk-sub="${i}"]`);
           if (subEl) {
             subEl.textContent = formatMoney(sub);
             const formulaEl = subEl.nextElementSibling;
-            if (formulaEl) formulaEl.textContent = `${formatMoney(unitPrice)} × ${q} × ${r}%`;
+            if (formulaEl) formulaEl.textContent = `${formatMoney(unitPrice)} × ${q} × ${effR}%`;
           }
         });
         if (totalEl) totalEl.textContent = formatMoney(running);
@@ -1085,6 +1515,7 @@
           const idx = Number(inp.dataset.pkRatio);
           workingItems[idx].entitlementRatio = global.QTRuleEngine.normalizeRatio(inp.value);
           renderPackageItems();
+          renderAllocationGroupsPanel();
         });
       });
       tbody.querySelectorAll("[data-pk-note]").forEach((inp) => {
@@ -1096,100 +1527,131 @@
         btn.addEventListener("click", () => {
           workingItems.splice(Number(btn.dataset.pkDel), 1);
           renderPackageItems();
+          renderAllocationGroupsPanel();
         });
       });
     }
+
+    const switchModalTab = (tab) => {
+      activeModalTab = tab;
+      document.querySelectorAll("[data-pk-tab]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.pkTab === tab);
+      });
+      const infoPane = document.getElementById("pk-tab-pane-info");
+      const groupsPane = document.getElementById("pk-tab-pane-groups");
+      if (infoPane) infoPane.hidden = tab !== "info";
+      if (groupsPane) groupsPane.hidden = tab !== "groups";
+      if (tab === "groups") renderAllocationGroupsPanel();
+    };
 
     global.QTApp.openModal({
       title: isEdit ? `Cập nhật Gói Tiêu chuẩn: ${pkg.code}` : "Tạo Gói Tiêu chuẩn năm mới",
       size: "lg",
       bodyHtml: `
-        <div class="form-grid">
-          <div class="form-field">
-            <label for="pk-year">Năm áp dụng <span class="req">*</span></label>
-            <input id="pk-year" type="number" class="input" value="${pkg ? pkg.year : viewState.targetYear}" min="2000" max="2100" />
-          </div>
-          <div class="form-field">
-            <label for="pk-code">Mã gói tiêu chuẩn <span class="req">*</span></label>
-            <input id="pk-code" class="input" placeholder="VD: TC-SQ-UY-NAM-2026" value="${esc(pkg ? pkg.code : "")}" />
-          </div>
-          <div class="form-field full">
-            <label for="pk-name">Tên gói tiêu chuẩn <span class="req">*</span></label>
-            <input id="pk-name" class="input" placeholder="VD: Tiêu chuẩn SQ Cấp Úy nam năm 2026" value="${esc(pkg ? pkg.name : "")}" />
-          </div>
-          <div class="form-field">
-            <label for="pk-type">Loại gói</label>
-            <select id="pk-type" class="select">${pkgTypeOpts}</select>
-          </div>
-          <div class="form-field">
-            <label for="pk-priority">Độ ưu tiên khớp (số lớn hơn ưu tiên cao hơn)</label>
-            <input id="pk-priority" type="number" class="input" value="${pkg ? pkg.priority : 20}" />
-          </div>
+        <div class="subtab-nav" style="margin-bottom:12px;">
+          <button type="button" class="subtab-btn active" data-pk-tab="info">📋 Thông tin &amp; Mặt hàng</button>
+          <button type="button" class="subtab-btn" data-pk-tab="groups">
+            🔗 Nhóm cấp phát đi kèm / Loại trừ (&lt; 100%)
+            <span class="badge badge-neutral" id="pk-tab-groups-badge" style="margin-left:4px;">${workingGroups.length} nhóm</span>
+          </button>
+        </div>
 
-          <div class="form-section-title">Điều kiện Quy tắc Khớp (Rule Engine) — Để trống tất cả = áp dụng mọi trường hợp</div>
-          <div class="form-field full">
-            <label>Nhóm cấp bậc quân hàm</label>
-            <div class="chk-grid">${checkboxGroup("pk-rank-grp", C.RANK_GROUPS, cond.rankGroups)}</div>
-          </div>
-          <div class="form-field full">
-            <label>Đối tượng</label>
-            <div class="chk-grid">${checkboxGroup("pk-cat", C.PERSONNEL_CATEGORIES, cond.categories)}</div>
-          </div>
-          <div class="form-field">
-            <label>Giới tính</label>
-            <div class="chk-grid">${checkboxGroup("pk-gender", C.GENDERS, cond.genders)}</div>
-          </div>
-          <div class="form-field">
-            <label>Mốc thời gian</label>
-            <select id="pk-time-rule" class="select">${timeOpts}</select>
-          </div>
-          <div class="form-field full">
-            <label>Vùng khí hậu (đặc thù)</label>
-            <div class="chk-grid">${checkboxGroup("pk-climate", C.CLIMATE_ZONES, cond.climateZones)}</div>
-          </div>
-          <div class="form-field" id="pk-batch-wrap" style="display:none;">
-            <label for="pk-batch">Đợt nhập ngũ</label>
-            <select id="pk-batch" class="select">
-              <option value="ALL" ${(cond.enlistBatch || "ALL") === "ALL" ? "selected" : ""}>Cả Đợt 1 &amp; Đợt 2</option>
-              <option value="Đợt 1" ${cond.enlistBatch === "Đợt 1" ? "selected" : ""}>Chỉ Đợt 1</option>
-              <option value="Đợt 2" ${cond.enlistBatch === "Đợt 2" ? "selected" : ""}>Chỉ Đợt 2</option>
-            </select>
-          </div>
-          <div class="form-field" id="pk-range-wrap" style="display:none;">
-            <label>Khoảng thâm niên (năm thứ từ – đến)</label>
-            <div style="display:flex;gap:8px;">
-              <input id="pk-min-y" type="number" class="input" placeholder="Từ năm" value="${cond.minServiceYears || 1}" />
-              <input id="pk-max-y" type="number" class="input" placeholder="Đến năm" value="${cond.maxServiceYears || 10}" />
+        <div id="pk-tab-pane-info">
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="pk-year">Năm áp dụng <span class="req">*</span></label>
+              <input id="pk-year" type="number" class="input" value="${pkg ? pkg.year : viewState.targetYear}" min="2000" max="2100" />
+            </div>
+            <div class="form-field">
+              <label for="pk-code">Mã gói tiêu chuẩn <span class="req">*</span></label>
+              <input id="pk-code" class="input" placeholder="VD: TC-SQ-UY-NAM-2026" value="${esc(pkg ? pkg.code : "")}" />
+            </div>
+            <div class="form-field full">
+              <label for="pk-name">Tên gói tiêu chuẩn <span class="req">*</span></label>
+              <input id="pk-name" class="input" placeholder="VD: Tiêu chuẩn SQ Cấp Úy nam năm 2026" value="${esc(pkg ? pkg.name : "")}" />
+            </div>
+            <div class="form-field">
+              <label for="pk-type">Loại gói</label>
+              <select id="pk-type" class="select">${pkgTypeOpts}</select>
+            </div>
+            <div class="form-field">
+              <label for="pk-priority">Độ ưu tiên khớp (số lớn hơn ưu tiên cao hơn)</label>
+              <input id="pk-priority" type="number" class="input" value="${pkg ? pkg.priority : 20}" />
+            </div>
+
+            <div class="form-section-title">Điều kiện Quy tắc Khớp (Rule Engine) — Để trống tất cả = áp dụng mọi trường hợp</div>
+            <div class="form-field full">
+              <label>Nhóm cấp bậc quân hàm</label>
+              <div class="chk-grid">${checkboxGroup("pk-rank-grp", C.RANK_GROUPS, cond.rankGroups)}</div>
+            </div>
+            <div class="form-field full">
+              <label>Đối tượng</label>
+              <div class="chk-grid">${checkboxGroup("pk-cat", C.PERSONNEL_CATEGORIES, cond.categories)}</div>
+            </div>
+            <div class="form-field">
+              <label>Giới tính</label>
+              <div class="chk-grid">${checkboxGroup("pk-gender", C.GENDERS, cond.genders)}</div>
+            </div>
+            <div class="form-field">
+              <label>Mốc thời gian</label>
+              <select id="pk-time-rule" class="select">${timeOpts}</select>
+            </div>
+            <div class="form-field full">
+              <label>Vùng khí hậu (đặc thù)</label>
+              <div class="chk-grid">${checkboxGroup("pk-climate", C.CLIMATE_ZONES, cond.climateZones)}</div>
+            </div>
+            <div class="form-field" id="pk-batch-wrap" style="display:none;">
+              <label for="pk-batch">Đợt nhập ngũ</label>
+              <select id="pk-batch" class="select">
+                <option value="ALL" ${(cond.enlistBatch || "ALL") === "ALL" ? "selected" : ""}>Cả Đợt 1 &amp; Đợt 2</option>
+                <option value="Đợt 1" ${cond.enlistBatch === "Đợt 1" ? "selected" : ""}>Chỉ Đợt 1</option>
+                <option value="Đợt 2" ${cond.enlistBatch === "Đợt 2" ? "selected" : ""}>Chỉ Đợt 2</option>
+              </select>
+            </div>
+            <div class="form-field" id="pk-range-wrap" style="display:none;">
+              <label>Khoảng thâm niên (năm thứ từ – đến)</label>
+              <div style="display:flex;gap:8px;">
+                <input id="pk-min-y" type="number" class="input" placeholder="Từ năm" value="${cond.minServiceYears || 1}" />
+                <input id="pk-max-y" type="number" class="input" placeholder="Đến năm" value="${cond.maxServiceYears || 10}" />
+              </div>
+            </div>
+
+            <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <span>Danh sách Mặt hàng &amp; Định mức / năm</span>
+              <span>Dự toán / người (Đơn giá × Định mức × Tỷ lệ % / 100): <strong id="pk-est-total">0 đ</strong></span>
+            </div>
+            <div class="form-field full">
+              <div class="table-wrap" style="border:1px solid var(--border);border-radius:6px;">
+                <table>
+                  <thead><tr><th>Mặt hàng</th><th>ĐVT</th><th>Định mức / người / năm</th><th>Tỷ lệ QS hưởng (%)</th><th class="text-right">Thành tiền</th><th>Ghi chú</th><th></th></tr></thead>
+                  <tbody id="pk-items-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="form-field full">
+              <label style="margin-bottom:4px;">Tìm kiếm &amp; Thêm mặt hàng quân trang vào gói</label>
+              <div id="pk-item-picker-host"></div>
+            </div>
+            <div class="form-field">
+              <label><input type="checkbox" id="pk-active" ${!pkg || pkg.isActive !== false ? "checked" : ""} /> Kích hoạt gói tiêu chuẩn này</label>
+            </div>
+            <div class="form-field full">
+              <label for="pk-note">Ghi chú gói</label>
+              <input id="pk-note" class="input" value="${esc(pkg ? (pkg.note || "") : "")}" />
             </div>
           </div>
+        </div>
 
-          <div class="form-section-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-            <span>Danh sách Mặt hàng &amp; Định mức / năm</span>
-            <span>Dự toán / người (Đơn giá × Định mức × Tỷ lệ % / 100): <strong id="pk-est-total">0 đ</strong></span>
-          </div>
-          <div class="form-field full">
-            <div class="table-wrap" style="border:1px solid var(--border);border-radius:6px;">
-              <table>
-                <thead><tr><th>Mặt hàng</th><th>ĐVT</th><th>Định mức / người / năm</th><th>Tỷ lệ QS hưởng (%)</th><th class="text-right">Thành tiền</th><th>Ghi chú</th><th></th></tr></thead>
-                <tbody id="pk-items-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-          <div class="form-field full">
-            <label style="margin-bottom:4px;">Tìm kiếm &amp; Thêm mặt hàng quân trang vào gói</label>
-            <div id="pk-item-picker-host"></div>
-          </div>
-          <div class="form-field">
-            <label><input type="checkbox" id="pk-active" ${!pkg || pkg.isActive !== false ? "checked" : ""} /> Kích hoạt gói tiêu chuẩn này</label>
-          </div>
-          <div class="form-field full">
-            <label for="pk-note">Ghi chú gói</label>
-            <input id="pk-note" class="input" value="${esc(pkg ? (pkg.note || "") : "")}" />
-          </div>
+        <div id="pk-tab-pane-groups" hidden>
+          <div id="pk-groups-panel"></div>
         </div>
       `,
       confirmText: isEdit ? "Lưu gói tiêu chuẩn" : "Tạo gói tiêu chuẩn",
       onOpen: () => {
+        document.querySelectorAll("[data-pk-tab]").forEach((btn) => {
+          btn.addEventListener("click", () => switchModalTab(btn.dataset.pkTab));
+        });
+
         const timeSel = document.getElementById("pk-time-rule");
         const syncTimeUi = () => {
           document.getElementById("pk-batch-wrap").style.display =
@@ -1203,6 +1665,7 @@
         let pkgPicker = null;
         const refreshAllPkgUi = () => {
           renderPackageItems();
+          if (activeModalTab === "groups") renderAllocationGroupsPanel();
           if (pkgPicker) pkgPicker.refresh();
         };
 
@@ -1227,6 +1690,7 @@
         });
 
         renderPackageItems();
+        renderAllocationGroupsPanel();
         const itemsTbody = document.getElementById("pk-items-tbody");
         if (itemsTbody) {
           itemsTbody.addEventListener("click", (e) => {
@@ -1238,6 +1702,25 @@
         document.getElementById("pk-year").addEventListener("change", refreshAllPkgUi);
       },
       onConfirm: async () => {
+        pruneGroupsToWorkingItems();
+        const valRes = global.QTRuleEngine.validateAllocationGroups(
+          { items: workingItems, allocationGroups: workingGroups },
+          itemsMap
+        );
+        if (!valRes.valid) {
+          switchModalTab("groups");
+          global.QTApp.toast(valRes.errors[0].message, "error");
+          return;
+        }
+        const hasRatioDiffWarning = valRes.warnings.some(
+          (w) => w.type === "RATIO_UNDER_100" || w.type === "RATIO_OVER_100"
+        );
+        if (hasRatioDiffWarning && !ratioConfirmChecked) {
+          switchModalTab("groups");
+          global.QTApp.toast("Tổng tỷ lệ tổ hợp trong nhóm khác 100%. Hãy kiểm tra cảnh báo và tick xác nhận để lưu.", "error");
+          return;
+        }
+
         const checked = (name) => Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map((el) => el.value);
         const timeRule = document.getElementById("pk-time-rule").value;
         try {
@@ -1260,6 +1743,7 @@
               maxServiceYears: document.getElementById("pk-max-y").value
             },
             items: workingItems,
+            allocationGroups: workingGroups,
             note: document.getElementById("pk-note").value
           });
           global.QTApp.closeModal();
@@ -1291,14 +1775,18 @@
 
     const rowsHtml = rows.map((h) => {
       const p = pMap.get(h.personnelId);
-      const it = itemsMap.get(h.itemId);
+      const it = h.itemId ? itemsMap.get(h.itemId) : null;
+      const itemText = it
+        ? `${esc(it.name)} <span class="hint-text font-mono">(${esc(it.code)})</span>`
+        : (h.groupId ? `<span class="badge badge-blue">Nhóm ${esc(h.groupId)}</span>` : esc(h.itemId || "—"));
+      const qtyText = h.itemId ? `<strong>${h.oldQty} → ${h.newQty}</strong>` : `<span class="hint-text">${esc(h.selectedOptionId || "Tự động")}</span>`;
       return `
         <tr>
           <td class="hint-text">${new Date(h.timestamp).toLocaleString("vi-VN")}</td>
           <td><strong>${p ? esc(`${p.rank} · ${p.fullName}`) : esc(h.personnelId)}</strong></td>
           <td><span class="badge badge-neutral">${esc(h.actionType)}</span></td>
-          <td>${it ? `${esc(it.name)} <span class="hint-text font-mono">(${esc(it.code)})</span>` : esc(h.itemId)}</td>
-          <td><strong>${h.oldQty} → ${h.newQty}</strong></td>
+          <td>${itemText}</td>
+          <td>${qtyText}</td>
           <td>${esc(h.reason)}</td>
           <td class="hint-text">${esc(h.actor || "Cán bộ Quân nhu")}</td>
         </tr>

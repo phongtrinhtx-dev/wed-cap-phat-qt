@@ -579,10 +579,13 @@
       });
 
     const pkgRows = [
-      ["Năm", "Mã gói", "Tên gói tiêu chuẩn", "Loại gói", "Ưu tiên", "Nhóm cấp bậc", "Đối tượng", "Giới tính", "Vùng khí hậu", "Mốc thời gian", "Mã mặt hàng", "Tên mặt hàng", "Định mức/năm", "Tỷ lệ bảo đảm (%)", "Định mức BQ/người"]
+      ["Năm", "Mã gói", "Tên gói tiêu chuẩn", "Loại gói", "Ưu tiên", "Nhóm cấp bậc", "Đối tượng", "Giới tính", "Vùng khí hậu", "Mốc thời gian", "Mã mặt hàng", "Tên mặt hàng", "Định mức/năm", "Tỷ lệ bảo đảm (%)", "Định mức BQ/người", "Nhóm ràng buộc / Tổ hợp (<100%)"]
     ];
     (snap.entitlementPackages || []).forEach((pkg) => {
       const c = pkg.conditions || {};
+      const grpIdx = global.QTRuleEngine && global.QTRuleEngine.getPackageGroupItemIndex
+        ? global.QTRuleEngine.getPackageGroupItemIndex(pkg)
+        : new Map();
       (pkg.items || []).forEach((rawLine) => {
         const line = global.QTRuleEngine && global.QTRuleEngine.normalizePackageLine
           ? global.QTRuleEngine.normalizePackageLine(rawLine)
@@ -590,6 +593,8 @@
         if (!line) return;
         const it = itemMap.get(line.itemId);
         const avgNorm = Math.round(line.quantity * (line.entitlementRatio / 100) * 10000) / 10000;
+        const gInfo = grpIdx.get(line.itemId);
+        const grpLabel = gInfo ? `${gInfo.group.groupId}: ${gInfo.group.groupName} → ${gInfo.option.optionName} (${gInfo.option.ratio}%)` : "";
         pkgRows.push([
           Number(pkg.year),
           pkg.code,
@@ -605,7 +610,8 @@
           it ? it.name : "",
           line.quantity,
           line.entitlementRatio,
-          avgNorm
+          avgNorm,
+          grpLabel
         ]);
       });
     });
@@ -613,7 +619,7 @@
     const persMap = new Map(snap.personnel.map((p) => [p.id, p]));
     const activeYear = (snap.meta && snap.meta.activeEntitlementYear) || 2026;
     const tcRows = [
-      ["Năm", "Mã đơn vị", "Đơn vị", "Họ và tên", "Cấp bậc", "Đối tượng", "Vùng khí hậu", "Gói áp dụng", "Mã mặt hàng", "Tên mặt hàng", "ĐVT", "Tỷ lệ bảo đảm (%)", "Định mức gốc", "Thực hưởng", "Chênh lệch", "Đơn giá (đồng)", "Thành tiền (đồng)", "Lý do ngoại lệ"]
+      ["Năm", "Mã đơn vị", "Đơn vị", "Họ và tên", "Cấp bậc", "Đối tượng", "Vùng khí hậu", "Gói áp dụng", "Tổ hợp cấp phát", "Mã mặt hàng", "Tên mặt hàng", "ĐVT", "Tỷ lệ bảo đảm (%)", "Định mức gốc", "Thực hưởng", "Chênh lệch", "Đơn giá (đồng)", "Thành tiền (đồng)", "Lý do ngoại lệ"]
     ];
     if (global.QTRuleEngine) {
       const ctx = {
@@ -634,6 +640,7 @@
           const u = unitMap.get(p.unitId);
           const pkgNames = ev.matchedPackages.map((m) => m.pkg.code).join(" + ");
           ev.lines.forEach((l) => {
+            const grpCell = l.groupId ? `${l.groupId}: ${l.optionName || l.selectedOptionName || ""}` : "";
             tcRows.push([
               activeYear,
               u ? u.code : "",
@@ -643,6 +650,7 @@
               p.category,
               ev.climateZone,
               pkgNames,
+              grpCell,
               l.item ? l.item.code : l.itemId,
               l.item ? l.item.name : "",
               l.item ? l.item.unitOfMeasure : "",
@@ -888,7 +896,9 @@
     const issueItems = model.issueItems || [];
     const recoverItems = model.recoverItems || [];
     const totalItemCols = issueItems.length + recoverItems.length;
-    const totalCols = 9 + totalItemCols;
+    const hasGroups = Boolean(model.hasAllocationGroups);
+    const extraGroupCol = hasGroups ? 1 : 0;
+    const totalCols = 9 + extraGroupCol + totalItemCols;
     const lastColLetter = colLetters(totalCols - 1);
 
     const dsRows = [];
@@ -944,8 +954,10 @@
         merges.push(`${colLetters(itemStartCol)}6:${colLetters(itemStartCol + issueItems.length - 1)}6`);
         issueItems.forEach((it, idx) => {
           const rm = model.itemRatioMap && model.itemRatioMap[it.id];
+          const grpList = (model.itemGroupMap && model.itemGroupMap[it.id]) || [];
           const ratioTxt = rm && rm.minRatio < 100 ? `\n[TL ${rm.ratioLabel}: ${rm.receivedCount}/${rm.eligibleCount} QN]` : "";
-          h7[itemStartCol + idx] = cCell(`${it.name}\n(${it.unitOfMeasure})${ratioTxt}`, 13);
+          const grpTxt = grpList.length > 0 ? `\n[${grpList.map((g) => g.optionName).join(", ")}]` : "";
+          h7[itemStartCol + idx] = cCell(`${it.name}\n(${it.unitOfMeasure})${ratioTxt}${grpTxt}`, 13);
         });
       }
       if (recoverItems.length > 0) {
@@ -958,7 +970,12 @@
       }
     }
 
-    const signCol = itemStartCol + totalItemCols;
+    const groupCol = itemStartCol + totalItemCols;
+    if (hasGroups) {
+      h5[groupCol] = cCell("Tổ hợp cấp phát", 2);
+      merges.push(`${colLetters(groupCol)}5:${colLetters(groupCol)}7`);
+    }
+    const signCol = groupCol + extraGroupCol;
     const noteCol = signCol + 1;
     h5[signCol] = cCell("Ký nhận", 2);
     h5[noteCol] = cCell("Ghi chú", 2);
@@ -1060,6 +1077,7 @@
           cCell(p.hatSize || "", 6),
           ...issueItems.map((it) => cCell(Number(row.issue[it.id]) || 0, 7)),
           ...recoverItems.map((it) => cCell(Number(row.recover[it.id]) || 0, 7)),
+          ...(hasGroups ? [cCell(row.groupSummaryText || "—", 6)] : []),
           cCell("", 6),
           cCell(row.note || "", 5)
         ];
@@ -1190,7 +1208,7 @@
       });
     });
 
-    const dsColWidths = [5, 22, 9, 9, 8, 8, 7, ...issueItems.map(() => 13), ...recoverItems.map(() => 11), 12, 18];
+    const dsColWidths = [5, 22, 9, 9, 8, 8, 7, ...issueItems.map(() => 13), ...recoverItems.map(() => 11), ...(hasGroups ? [18] : []), 12, 18];
 
     return createWorkbookBlob([
       { name: "DanhSachCapPhat", rows: dsRows, merges, cols: dsColWidths, landscape: true },

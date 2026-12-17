@@ -8,11 +8,63 @@
   const HAT_COLS = C.HAT_SIZES;   // 54..59
 
   const viewState = {
-    selectedBatchId: null
+    selectedBatchId: null,
+    itemSearch: ""
   };
 
   function esc(str) {
     return global.QTApp.escapeHtml(str);
+  }
+
+  function normalizeVi(str) {
+    if (global.QTRuleEngine && global.QTRuleEngine.normalizeVi) {
+      return global.QTRuleEngine.normalizeVi(str);
+    }
+    return String(str == null ? "" : str)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/g, "d")
+      .replace(/Đ/g, "D")
+      .toLowerCase()
+      .trim();
+  }
+
+  function getYearEntitlementItemMeta(snap, targetYear) {
+    const yr = Number(targetYear);
+    const allowedItemIds = new Set();
+    const itemGroupMeta = new Map();
+    const activePkgs = (snap.entitlementPackages || []).filter(
+      (p) => Number(p.year) === yr && p.isActive !== false
+    );
+
+    activePkgs.forEach((pkg) => {
+      const grpIdx = global.QTRuleEngine && global.QTRuleEngine.getPackageGroupItemIndex
+        ? global.QTRuleEngine.getPackageGroupItemIndex(pkg)
+        : new Map();
+      (pkg.items || []).forEach((rawLine) => {
+        const iid = rawLine && rawLine.itemId ? String(rawLine.itemId) : "";
+        if (!iid) return;
+        allowedItemIds.add(iid);
+        const gInfo = grpIdx.get(iid);
+        if (gInfo) {
+          if (!itemGroupMeta.has(iid)) itemGroupMeta.set(iid, []);
+          const list = itemGroupMeta.get(iid);
+          if (!list.some((x) => x.pkgId === pkg.id && x.groupId === gInfo.group.groupId)) {
+            list.push({
+              pkgId: pkg.id,
+              pkgCode: pkg.code,
+              groupId: gInfo.group.groupId,
+              groupName: gInfo.group.groupName,
+              optionId: gInfo.option.optionId,
+              optionName: gInfo.option.optionName,
+              ratio: gInfo.option.ratio
+            });
+          }
+        }
+      });
+    });
+
+    return { allowedItemIds, itemGroupMeta, activePkgs };
   }
 
   function getSortedBatchPersonnel(batch, snap) {
@@ -174,11 +226,22 @@
       }
     });
 
-    // Compute entitlementRatio metadata per issue item for officer verification
+    // Compute entitlementRatio & allocationGroups metadata per issue item and person
     const itemRatioMap = {};
     issueItems.forEach((it) => {
       itemRatioMap[it.id] = { ratios: new Set(), receivedCount: 0, eligibleCount: 0, ratioLabel: "100%", minRatio: 100 };
     });
+
+    const yearMeta = getYearEntitlementItemMeta(snap, batch.year);
+    const itemGroupMap = {};
+    yearMeta.itemGroupMeta.forEach((arr, iid) => {
+      itemGroupMap[iid] = arr;
+    });
+
+    const personGroupMap = {};
+    const activeGroupRegistry = new Map();
+    const isClosedBatch = batch.status === "Đã chốt sổ";
+
     if (global.QTRuleEngine && people.length > 0) {
       const allocMap = global.QTRuleEngine.buildCohortAllocation(people, batch.year, {
         packages: snap.entitlementPackages || [],
@@ -195,7 +258,46 @@
           includeDischarged: Boolean(batch.includeDischarged),
           getPriceFn: null
         });
-        const pIssue = (entries[p.id] && entries[p.id].issue) || {};
+        const pEntry = entries[p.id] || {};
+        const pIssue = pEntry.issue || {};
+
+        let pGroups = ev.groupAllocations || [];
+        if (isClosedBatch && Array.isArray(pEntry.groupAllocations) && pEntry.groupAllocations.length > 0) {
+          pGroups = pEntry.groupAllocations.map((savedG) => {
+            const liveG = pGroups.find((lg) => lg.pkgId === savedG.pkgId && lg.groupId === savedG.groupId);
+            return Object.assign({}, liveG || {}, savedG);
+          });
+        }
+        personGroupMap[p.id] = pGroups;
+
+        pGroups.forEach((g) => {
+          const gKey = `${g.pkgId}__${g.groupId}`;
+          if (!activeGroupRegistry.has(gKey)) {
+            activeGroupRegistry.set(gKey, {
+              pkgId: g.pkgId,
+              pkgCode: g.pkgCode || "",
+              pkgName: g.pkgName || "",
+              groupId: g.groupId,
+              groupName: g.groupName,
+              options: (g.options || []).map((o) => ({
+                optionId: o.optionId,
+                optionName: o.optionName,
+                ratio: o.ratio,
+                itemIds: o.itemIds || [],
+                count: 0
+              })),
+              noneCount: 0
+            });
+          }
+          const reg = activeGroupRegistry.get(gKey);
+          if (g.selectedOptionId) {
+            const optReg = reg.options.find((o) => o.optionId === g.selectedOptionId);
+            if (optReg) optReg.count++;
+          } else {
+            reg.noneCount++;
+          }
+        });
+
         issueItems.forEach((it) => {
           const rm = itemRatioMap[it.id];
           const matchedLine = ev.lines.find((l) => l.itemId === it.id);
@@ -219,6 +321,18 @@
       rm.ratioLabel = arr.length === 0 ? "100%" : (arr.length === 1 ? `${arr[0]}%` : `${arr.join("/")}%`);
     });
 
+    const activeGroups = Array.from(activeGroupRegistry.values());
+    const hasAllocationGroups = activeGroups.length > 0;
+
+    // Attach group summary text onto each person row for Excel/Docx/UI reuse
+    renderRows.forEach((r) => {
+      if (r.kind === "person" && r.person) {
+        const gs = personGroupMap[r.person.id] || [];
+        r.groupAllocations = gs;
+        r.groupSummaryText = gs.map((g) => g.selectedOptionName).join(" | ");
+      }
+    });
+
     return {
       people,
       issueItems,
@@ -229,6 +343,10 @@
       sizeGroups,
       noSizeSummary,
       itemRatioMap,
+      itemGroupMap,
+      personGroupMap,
+      activeGroups,
+      hasAllocationGroups,
       totalPages: pageNum
     };
   }
@@ -268,33 +386,57 @@
     }
 
     const model = buildSheetModel(activeBatch, snap);
-    const totalItemCols = model.issueItems.length + model.recoverItems.length;
-    const fullColspan = 9 + totalItemCols; // TT, Name, Year, Rank, 3 sizes, items..., Sign, Note
+    const searchNorm = normalizeVi(viewState.itemSearch);
+    const searchTokens = searchNorm ? searchNorm.split(/\s+/).filter(Boolean) : [];
+    const matchesItemSearch = (it) => {
+      if (searchTokens.length === 0) return true;
+      const grpList = (model.itemGroupMap && model.itemGroupMap[it.id]) || [];
+      const grpText = grpList.map((g) => `${g.groupName} ${g.optionName}`).join(" ");
+      const hay = normalizeVi(`${it.code} ${it.name} ${it.unitOfMeasure} ${grpText}`);
+      return searchTokens.every((tk) => hay.includes(tk));
+    };
 
-    const issueHeadersHtml = model.issueItems.map((it) => {
+    const visibleIssueItems = model.issueItems.filter(matchesItemSearch);
+    const visibleRecoverItems = model.recoverItems.filter(matchesItemSearch);
+    const totalItemCols = visibleIssueItems.length + visibleRecoverItems.length;
+    const extraGroupCol = model.hasAllocationGroups ? 1 : 0;
+    const fullColspan = 9 + extraGroupCol + totalItemCols; // TT, Name, Year, Rank, 3 sizes, items..., [Group], Sign, Note
+
+    const issueHeadersHtml = visibleIssueItems.map((it) => {
       const rm = model.itemRatioMap && model.itemRatioMap[it.id];
+      const grpList = (model.itemGroupMap && model.itemGroupMap[it.id]) || [];
       const ratioHtml = rm && rm.minRatio < 100
         ? `<div class="th-item-uom" style="color:var(--warning);font-weight:700;" title="Áp dụng tỷ lệ ${esc(rm.ratioLabel)} quân số (${rm.receivedCount}/${rm.eligibleCount} QN thực nhận)">TL ${esc(rm.ratioLabel)} (${rm.receivedCount}/${rm.eligibleCount} QN)</div>`
+        : "";
+      const grpHtml = grpList.length > 0
+        ? `<div class="th-item-uom" style="color:var(--info);font-weight:700;" title="Nhóm ràng buộc: ${esc(grpList.map((g) => `${g.groupName} → ${g.optionName}`).join("; "))}">🔗 ${esc(grpList.map((g) => `${g.optionName} (${g.ratio}%)`).join(", "))}</div>`
         : "";
       return `
       <th class="col-item col-issue" title="${esc(it.code)} - ${esc(it.name)} (${esc(it.unitOfMeasure)})${rm && rm.minRatio < 100 ? ` · Tỷ lệ ${rm.ratioLabel}` : ""}">
         <div class="th-item-name">${esc(it.name)}</div>
         <div class="th-item-uom">(${esc(it.unitOfMeasure)})</div>
-        ${ratioHtml}
+        ${ratioHtml}${grpHtml}
       </th>
     `;
     }).join("");
 
-    const recoverHeadersHtml = model.recoverItems.map((it, idx) => `
+    const recoverHeadersHtml = visibleRecoverItems.map((it, idx) => {
+      const grpList = (model.itemGroupMap && model.itemGroupMap[it.id]) || [];
+      const grpHtml = grpList.length > 0
+        ? `<div class="th-item-uom" style="color:var(--info);font-weight:700;">🔗 ${esc(grpList.map((g) => g.optionName).join(", "))}</div>`
+        : "";
+      return `
       <th class="col-item col-recover ${idx === 0 ? "col-recover-start" : ""}" title="THU HỒI: ${esc(it.code)} - ${esc(it.name)}">
         <div class="th-item-name">${esc(it.name)}</div>
         <div class="th-item-uom">(${esc(it.unitOfMeasure)})</div>
+        ${grpHtml}
       </th>
-    `).join("");
+    `;
+    }).join("");
 
     const renderSummaryCells = (issueMap, recoverMap) => {
-      const iCells = model.issueItems.map((it) => `<td class="text-right"><strong>${issueMap[it.id] || 0}</strong></td>`).join("");
-      const rCells = model.recoverItems.map((it, idx) => `<td class="text-right ${idx === 0 ? "col-recover-start" : ""}"><strong>${recoverMap[it.id] || 0}</strong></td>`).join("");
+      const iCells = visibleIssueItems.map((it) => `<td class="text-right"><strong>${issueMap[it.id] || 0}</strong></td>`).join("");
+      const rCells = visibleRecoverItems.map((it, idx) => `<td class="text-right ${idx === 0 ? "col-recover-start" : ""}"><strong>${recoverMap[it.id] || 0}</strong></td>`).join("");
       return iCells + rCells;
     };
 
@@ -318,6 +460,7 @@
           <tr class="${cls}">
             <td colspan="7" class="text-right"><strong>${esc(row.label)}</strong></td>
             ${renderSummaryCells(row.issue, row.recover)}
+            ${model.hasAllocationGroups ? "<td></td>" : ""}
             <td></td>
             <td></td>
           </tr>
@@ -325,27 +468,56 @@
       }
 
       const p = row.person;
-      const issueCells = model.issueItems.map((it) => {
+      const issueCells = visibleIssueItems.map((it) => {
         const val = Number(row.issue[it.id]) || 0;
         return `
           <td class="col-cell-input">
             <input type="number" min="0" step="any" class="cell-num-input ${val > 0 ? "nonzero" : ""}"
               data-pid="${esc(p.id)}" data-side="issue" data-iid="${esc(it.id)}"
-              value="${val === 0 ? "" : val}" placeholder="0" aria-label="${esc(p.fullName)} - ${esc(it.name)}" />
+              value="${val === 0 ? "" : val}" placeholder="0" aria-label="${esc(p.fullName)} - ${esc(it.name)}" ${activeBatch.status === "Đã chốt sổ" ? "disabled" : ""} />
           </td>
         `;
       }).join("");
 
-      const recoverCells = model.recoverItems.map((it, idx) => {
+      const recoverCells = visibleRecoverItems.map((it, idx) => {
         const val = Number(row.recover[it.id]) || 0;
         return `
           <td class="col-cell-input ${idx === 0 ? "col-recover-start" : ""}">
             <input type="number" min="0" step="any" class="cell-num-input recover ${val > 0 ? "nonzero" : ""}"
               data-pid="${esc(p.id)}" data-side="recover" data-iid="${esc(it.id)}"
-              value="${val === 0 ? "" : val}" placeholder="0" aria-label="Thu hồi ${esc(p.fullName)} - ${esc(it.name)}" />
+              value="${val === 0 ? "" : val}" placeholder="0" aria-label="Thu hồi ${esc(p.fullName)} - ${esc(it.name)}" ${activeBatch.status === "Đã chốt sổ" ? "disabled" : ""} />
           </td>
         `;
       }).join("");
+
+      let groupCellHtml = "";
+      if (model.hasAllocationGroups) {
+        const pGroups = row.groupAllocations || [];
+        if (pGroups.length === 0) {
+          groupCellHtml = `<td class="text-center text-muted">—</td>`;
+        } else {
+          const selectors = pGroups.map((g) => {
+            const autoOpt = (g.options || []).find((o) => o.optionId === g.autoOptionId);
+            const autoLabel = autoOpt ? autoOpt.optionName : "Không nhận";
+            const curVal = g.isManual ? (g.selectedOptionId || "NONE") : "__AUTO__";
+            if (activeBatch.status === "Đã chốt sổ") {
+              return `<span class="badge ${g.selectedOptionId ? "badge-blue" : "badge-neutral"}">${esc(g.selectedOptionName)}</span>`;
+            }
+            return `
+              <select class="select dist-group-select" style="font-size:11.5px;padding:3px 6px;min-width:145px;"
+                data-grp-pid="${esc(p.id)}" data-grp-pkg="${esc(g.pkgId)}" data-grp-id="${esc(g.groupId)}"
+                title="${esc(g.groupName)}">
+                <option value="__AUTO__" ${curVal === "__AUTO__" ? "selected" : ""}>🤖 Tự động (${esc(autoLabel)})</option>
+                ${(g.options || []).map((o) => `
+                  <option value="${esc(o.optionId)}" ${curVal === o.optionId ? "selected" : ""}>${esc(o.optionName)} (${o.ratio}%)</option>
+                `).join("")}
+                <option value="NONE" ${curVal === "NONE" ? "selected" : ""}>🚫 Không nhận</option>
+              </select>
+            `;
+          }).join("<div style='height:3px;'></div>");
+          groupCellHtml = `<td style="padding:3px 5px;vertical-align:middle;">${selectors}</td>`;
+        }
+      }
 
       return `
         <tr>
@@ -358,6 +530,7 @@
           <td class="text-center">${esc(p.hatSize || "")}</td>
           ${issueCells}
           ${recoverCells}
+          ${groupCellHtml}
           <td class="col-sign"></td>
           <td class="col-note">
             <input type="text" class="cell-text-input" data-pid="${esc(p.id)}" data-side="note" value="${esc(row.note)}" placeholder="Ghi chú..." />
@@ -397,12 +570,37 @@
       `
       : "";
 
+    const itemsMapForGroups = new Map(snap.items.map((i) => [i.id, i]));
+    const activeGroupsBannerHtml = model.activeGroups.length > 0
+      ? `
+        <div class="card no-print" style="margin-bottom:12px;padding:10px 14px;background:#f4f9f6;border-color:var(--primary);">
+          <div style="font-weight:700;color:var(--primary);margin-bottom:4px;">🔗 Nhóm cấp phát đi kèm / Loại trừ lẫn nhau đang áp dụng trong đợt (${model.activeGroups.length})</div>
+          <div style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;">
+            ${model.activeGroups.map((g) => {
+        const optsDesc = g.options.map((o) => {
+          const names = o.itemIds.map((id) => {
+            const it = itemsMapForGroups.get(id);
+            return it ? it.name : id;
+          });
+          return `<span class="badge badge-blue">${esc(o.optionName)} (${o.ratio}%): <strong>${o.count} QN</strong></span> [${names.map((n) => esc(n)).join(" + ")}]`;
+        }).join(" &nbsp;↔&nbsp; ");
+        const nonePart = g.noneCount > 0 ? ` · <span class="badge badge-neutral">Không nhận: ${g.noneCount} QN</span>` : "";
+        return `<div><strong>${esc(g.groupName)}</strong> (${esc(g.pkgCode)}): ${optsDesc}${nonePart}</div>`;
+      }).join("")}
+          </div>
+        </div>
+      `
+      : "";
+
     container.innerHTML = `
       <div class="toolbar no-print">
         <div class="toolbar-row">
           <div class="filter-group">
             <label for="dist-batch-select" style="font-weight:600;">Đợt Cấp phát / Thu hồi:</label>
-            <select id="dist-batch-select" class="select" style="min-width:290px;">${batchOpts}</select>
+            <select id="dist-batch-select" class="select" style="min-width:260px;">${batchOpts}</select>
+            <input type="search" id="dist-item-search" class="input search-input" style="min-width:220px;"
+              placeholder="🔍 Lọc cột mặt hàng theo tên (VD: ao chit gau)..." value="${esc(viewState.itemSearch)}" />
+            ${searchTokens.length > 0 ? `<span class="badge badge-blue">Đang hiện ${totalItemCols}/${model.issueItems.length + model.recoverItems.length} cột</span>` : ""}
             <label for="dist-rows-page" style="font-size:12.5px;color:var(--text-secondary);">Ngắt trang:</label>
             <select id="dist-rows-page" class="select">
               <option value="0" ${Number(activeBatch.rowsPerPage) === 0 ? "selected" : ""}>Không ngắt trang</option>
@@ -427,6 +625,8 @@
           </div>
         </div>
       </div>
+
+      ${activeGroupsBannerHtml}
 
       <div class="print-sheet">
         <div class="sheet-header-block">
@@ -453,12 +653,13 @@
                   <th rowspan="3" class="text-center">Cấp<br/>bậc</th>
                   <th colspan="3" rowspan="2" class="text-center">CỠ SỐ</th>
                   ${totalItemCols > 0 ? `<th colspan="${totalItemCols}" class="text-center">MẶT HÀNG CẤP PHÁT, THU HỒI</th>` : ""}
+                  ${model.hasAllocationGroups ? `<th rowspan="3" class="text-center" style="min-width:155px;">Tổ hợp<br/>cấp phát</th>` : ""}
                   <th rowspan="3" class="text-center col-sign-th">Ký nhận</th>
                   <th rowspan="3" class="col-note-th">Ghi chú</th>
                 </tr>
                 <tr>
-                  ${model.issueItems.length > 0 ? `<th colspan="${model.issueItems.length}" class="text-center th-group-issue">CẤP PHÁT</th>` : ""}
-                  ${model.recoverItems.length > 0 ? `<th colspan="${model.recoverItems.length}" class="text-center th-group-recover col-recover-start">THU HỒI</th>` : ""}
+                  ${visibleIssueItems.length > 0 ? `<th colspan="${visibleIssueItems.length}" class="text-center th-group-issue">CẤP PHÁT</th>` : ""}
+                  ${visibleRecoverItems.length > 0 ? `<th colspan="${visibleRecoverItems.length}" class="text-center th-group-recover col-recover-start">THU HỒI</th>` : ""}
                 </tr>
                 <tr>
                   <th class="text-center th-sub">Quân<br/>phục</th>
@@ -527,6 +728,19 @@
       viewState.selectedBatchId = e.target.value;
       render();
     });
+
+    const itemSearchEl = document.getElementById("dist-item-search");
+    if (itemSearchEl) {
+      itemSearchEl.addEventListener("input", (e) => {
+        viewState.itemSearch = e.target.value;
+        render();
+        const nextInp = document.getElementById("dist-item-search");
+        if (nextInp) {
+          nextInp.focus();
+          nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+        }
+      });
+    }
 
     document.getElementById("dist-rows-page").addEventListener("change", async (e) => {
       activeBatch.rowsPerPage = Number(e.target.value);
@@ -654,6 +868,33 @@
         await global.QTDB.saveDistributionBatch(activeBatch);
       });
     });
+
+    tableEl.querySelectorAll(".dist-group-select").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const pid = sel.dataset.grpPid;
+        const pkgId = sel.dataset.grpPkg;
+        const groupId = sel.dataset.grpId;
+        const optVal = sel.value;
+        try {
+          const res = await global.QTDB.setPersonnelGroupOption(
+            activeBatch.year,
+            pid,
+            pkgId,
+            groupId,
+            optVal,
+            "Đổi tổ hợp tại Cấp phát & Thu hồi"
+          );
+          render();
+          global.QTApp.toast(
+            res
+              ? `Đã chuyển tổ hợp thành "${res.selectedOptionName}" và đồng bộ danh sách cấp phát / dự toán.`
+              : "Đã cập nhật tổ hợp cấp phát."
+          );
+        } catch (err) {
+          global.QTApp.toast(err.message, "error");
+        }
+      });
+    });
   }
 
   function autoFillBatchFromEntitlements(batch, snap) {
@@ -673,7 +914,7 @@
     (batch.personnelIds || []).forEach((pid) => {
       const p = snap.personnel.find((x) => x.id === pid);
       if (!p) return;
-      if (!entries[pid]) entries[pid] = { issue: {}, recover: {}, note: "" };
+      if (!entries[pid]) entries[pid] = { issue: {}, recover: {}, note: "", manualIssue: {} };
       const ev = global.QTRuleEngine.evaluatePersonnelEntitlement(p, batch.year, {
         packages: snap.entitlementPackages || [],
         overrides: snap.entitlementOverrides || [],
@@ -690,6 +931,15 @@
         }
       });
       entries[pid].issue = newIssue;
+      entries[pid].manualIssue = {};
+      entries[pid].groupAllocations = (ev.groupAllocations || []).map((g) => ({
+        pkgId: g.pkgId,
+        groupId: g.groupId,
+        groupName: g.groupName,
+        selectedOptionId: g.selectedOptionId,
+        selectedOptionName: g.selectedOptionName,
+        isManual: Boolean(g.isManual)
+      }));
     });
     batch.entries = entries;
   }
@@ -699,18 +949,91 @@
     const snap = global.QTDB.getSnapshot();
     const unitsSorted = global.QTDB.getUnitsSorted();
 
+    const defaultYear = batch ? Number(batch.year) : (Number(snap.meta && snap.meta.activeEntitlementYear) || 2026);
     const selectedIssue = new Set((batch && batch.issueItemIds) || []);
     const selectedRecover = new Set((batch && batch.recoverItemIds) || []);
     const selectedUnits = new Set((batch && batch.unitFilterIds) || []);
+    let itemSearchQuery = "";
 
-    const itemsSorted = snap.items.slice().sort((a, b) => a.code.localeCompare(b.code, "vi"));
+    const itemsSortedAll = snap.items.slice().sort((a, b) => a.code.localeCompare(b.code, "vi"));
 
-    const buildItemChecklist = (name, selectedSet) => itemsSorted.map((it) => `
-      <label class="chk-pill">
-        <input type="checkbox" name="${name}" value="${esc(it.id)}" ${selectedSet.has(it.id) ? "checked" : ""} />
-        <span>${esc(it.name)} <small class="text-muted">(${esc(it.code)})</small></span>
-      </label>
-    `).join("");
+    const getModalYear = () => {
+      const yEl = document.getElementById("bc-year");
+      return yEl ? (parseInt(yEl.value, 10) || defaultYear) : defaultYear;
+    };
+
+    const getFilteredModalItems = () => {
+      const yr = getModalYear();
+      const yearMeta = getYearEntitlementItemMeta(snap, yr);
+      const standardItems = itemsSortedAll.filter((it) => yearMeta.allowedItemIds.has(it.id));
+      const hiddenOutOfStdCount = itemsSortedAll.length - standardItems.length;
+
+      const qNorm = normalizeVi(itemSearchQuery);
+      const tokens = qNorm ? qNorm.split(/\s+/).filter(Boolean) : [];
+      const matchedItems = tokens.length === 0
+        ? standardItems
+        : standardItems.filter((it) => {
+          const grpList = yearMeta.itemGroupMeta.get(it.id) || [];
+          const grpText = grpList.map((g) => `${g.groupName} ${g.optionName}`).join(" ");
+          const hay = normalizeVi(`${it.code} ${it.name} ${it.unitOfMeasure} ${grpText}`);
+          return tokens.every((tk) => hay.includes(tk));
+        });
+
+      return { yr, yearMeta, standardItems, matchedItems, hiddenOutOfStdCount };
+    };
+
+    const renderItemChecklists = () => {
+      const { yr, yearMeta, standardItems, matchedItems, hiddenOutOfStdCount } = getFilteredModalItems();
+      const issueHost = document.getElementById("bc-issue-list");
+      const recoverHost = document.getElementById("bc-recover-list");
+      const metaEl = document.getElementById("bc-items-meta");
+      if (!issueHost || !recoverHost) return;
+
+      if (metaEl) {
+        metaEl.innerHTML = standardItems.length > 0
+          ? `Hiển thị <strong>${matchedItems.length}</strong>/${standardItems.length} mặt hàng thuộc Tiêu chuẩn năm <strong>${yr}</strong>` +
+            ` <span class="hint-text">(đã ẩn ${hiddenOutOfStdCount} mặt hàng danh mục gốc không có trong Tiêu chuẩn năm ${yr})</span>`
+          : `<span style="color:var(--danger);font-weight:600;">⚠️ Chưa có Gói Tiêu chuẩn năm nào đang kích hoạt cho năm ${yr} (đã ẩn ${hiddenOutOfStdCount} mặt hàng ngoài tiêu chuẩn).</span>`;
+      }
+
+      const buildItemChecklist = (name, selectedSet) => {
+        if (standardItems.length === 0) {
+          return `<div class="empty-state" style="padding:12px;">Chưa có mặt hàng nào trong Tiêu chuẩn năm ${yr}. Hãy cấu hình gói ở tab "Tiêu chuẩn năm" trước.</div>`;
+        }
+        if (matchedItems.length === 0) {
+          return `<div class="empty-state" style="padding:12px;">Không tìm thấy mặt hàng thuộc Tiêu chuẩn năm ${yr} khớp "${esc(itemSearchQuery)}".</div>`;
+        }
+        return matchedItems.map((it) => {
+          const grpList = yearMeta.itemGroupMeta.get(it.id) || [];
+          const grpBadge = grpList.length > 0
+            ? grpList.map((g) => `<span class="badge badge-amber" style="font-size:10.5px;padding:1px 6px;" title="${esc(g.groupName)} (${esc(g.pkgCode)})">🔗 ${esc(g.groupName)} · ${esc(g.optionName)} (${g.ratio}%)</span>`).join(" ")
+            : "";
+          return `
+            <label class="chk-pill">
+              <input type="checkbox" name="${name}" value="${esc(it.id)}" ${selectedSet.has(it.id) ? "checked" : ""} />
+              <span>${esc(it.name)} <small class="text-muted">(${esc(it.code)})</small></span>
+              ${grpBadge}
+            </label>
+          `;
+        }).join("");
+      };
+
+      issueHost.innerHTML = buildItemChecklist("bc-issue", selectedIssue);
+      recoverHost.innerHTML = buildItemChecklist("bc-recover", selectedRecover);
+
+      issueHost.querySelectorAll('input[name="bc-issue"]').forEach((chk) => {
+        chk.addEventListener("change", () => {
+          if (chk.checked) selectedIssue.add(chk.value);
+          else selectedIssue.delete(chk.value);
+        });
+      });
+      recoverHost.querySelectorAll('input[name="bc-recover"]').forEach((chk) => {
+        chk.addEventListener("change", () => {
+          if (chk.checked) selectedRecover.add(chk.value);
+          else selectedRecover.delete(chk.value);
+        });
+      });
+    };
 
     const unitChecklist = unitsSorted.map((u) => `
       <label class="chk-pill">
@@ -738,7 +1061,7 @@
           </div>
           <div class="form-field">
             <label for="bc-year">Áp dụng Tiêu chuẩn Năm <span class="req">*</span></label>
-            <input id="bc-year" type="number" class="input" value="${batch ? batch.year : 2026}" min="2000" max="2100" />
+            <input id="bc-year" type="number" class="input" value="${defaultYear}" min="2000" max="2100" />
           </div>
           <div class="form-field">
             <label for="bc-rows-page">Số dòng / trang in (Cộng &amp; Mang sang)</label>
@@ -750,36 +1073,73 @@
             <div class="chk-grid">${unitChecklist}</div>
           </div>
           <div class="form-field">
-            <label><input type="checkbox" id="bc-include-discharged" ${isEdit ? "" : ""} /> Bao gồm cả quân nhân "Ra quân/Xuất ngũ"</label>
+            <label><input type="checkbox" id="bc-include-discharged" ${batch && batch.includeDischarged ? "checked" : ""} /> Bao gồm cả quân nhân "Ra quân/Xuất ngũ"</label>
           </div>
           <div class="form-field">
             <label><input type="checkbox" id="bc-autofill" ${!isEdit ? "checked" : ""} /> Tự động điền số lượng định mức từ Bước 2</label>
           </div>
 
-          <div class="form-section-title">MẶT HÀNG CẤP PHÁT (Bên trái) &amp; THU HỒI (Bên phải) — Tối đa ${C.MAX_DISTRIBUTION_ITEM_COLS} cột</div>
+          <div class="form-section-title">MẶT HÀNG CẤP PHÁT (Bên trái) &amp; THU HỒI (Bên phải) — Chỉ hiện mặt hàng thuộc Tiêu chuẩn năm</div>
           <div class="form-field full">
-            <label style="color:var(--primary);">Cột CẤP PHÁT (bên trái)</label>
-            <div class="chk-grid" style="max-height:150px;overflow-y:auto;padding:4px;border:1px solid var(--border);border-radius:6px;">
-              ${buildItemChecklist("bc-issue", selectedIssue)}
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input type="search" id="bc-item-search" class="input" style="flex:1;min-width:240px;"
+                placeholder="🔍 Tìm mặt hàng theo tên hoặc mã (hỗ trợ tiếng Việt không dấu, VD: ao chit gau, mua dong)..." autocomplete="off" />
+              <button type="button" class="btn btn-outline btn-sm" id="bc-issue-select-vis">✓ Chọn đang hiện (CP)</button>
+              <button type="button" class="btn btn-outline btn-sm" id="bc-issue-clear-vis">✕ Bỏ chọn (CP)</button>
             </div>
+            <div id="bc-items-meta" style="margin-top:5px;font-size:12px;"></div>
+          </div>
+          <div class="form-field full">
+            <label style="color:var(--primary);">Cột CẤP PHÁT (bên trái — tối đa ${C.MAX_DISTRIBUTION_ITEM_COLS} cột tổng)</label>
+            <div id="bc-issue-list" class="chk-grid" style="max-height:175px;overflow-y:auto;padding:6px;border:1px solid var(--border);border-radius:6px;"></div>
           </div>
           <div class="form-field full">
             <label style="color:var(--warning);">Cột THU HỒI (bên phải)</label>
-            <div class="chk-grid" style="max-height:130px;overflow-y:auto;padding:4px;border:1px solid var(--border);border-radius:6px;">
-              ${buildItemChecklist("bc-recover", selectedRecover)}
-            </div>
+            <div id="bc-recover-list" class="chk-grid" style="max-height:150px;overflow-y:auto;padding:6px;border:1px solid var(--border);border-radius:6px;"></div>
           </div>
         </div>
       `,
       confirmText: isEdit ? "Cập nhật đợt" : "Tạo danh sách",
+      onOpen: () => {
+        renderItemChecklists();
+
+        document.getElementById("bc-item-search").addEventListener("input", (e) => {
+          itemSearchQuery = e.target.value;
+          renderItemChecklists();
+        });
+
+        document.getElementById("bc-year").addEventListener("change", () => {
+          const { yearMeta } = getFilteredModalItems();
+          Array.from(selectedIssue).forEach((id) => {
+            if (!yearMeta.allowedItemIds.has(id)) selectedIssue.delete(id);
+          });
+          Array.from(selectedRecover).forEach((id) => {
+            if (!yearMeta.allowedItemIds.has(id)) selectedRecover.delete(id);
+          });
+          renderItemChecklists();
+        });
+
+        document.getElementById("bc-issue-select-vis").addEventListener("click", () => {
+          const { matchedItems } = getFilteredModalItems();
+          matchedItems.forEach((it) => selectedIssue.add(it.id));
+          renderItemChecklists();
+        });
+
+        document.getElementById("bc-issue-clear-vis").addEventListener("click", () => {
+          const { matchedItems } = getFilteredModalItems();
+          matchedItems.forEach((it) => selectedIssue.delete(it.id));
+          renderItemChecklists();
+        });
+      },
       onConfirm: async () => {
         const checked = (name) => Array.from(document.querySelectorAll(`input[name="${name}"]:checked`)).map((el) => el.value);
         const unitFilterIds = checked("bc-unit");
-        const issueItemIds = checked("bc-issue");
-        const recoverItemIds = checked("bc-recover");
         const includeDischarged = document.getElementById("bc-include-discharged").checked;
         const shouldAutofill = document.getElementById("bc-autofill").checked;
         const year = parseInt(document.getElementById("bc-year").value, 10) || 2026;
+        const yearMeta = getYearEntitlementItemMeta(snap, year);
+        const issueItemIds = Array.from(selectedIssue).filter((id) => yearMeta.allowedItemIds.has(id));
+        const recoverItemIds = Array.from(selectedRecover).filter((id) => yearMeta.allowedItemIds.has(id));
 
         let allowedUnits = null;
         if (unitFilterIds.length > 0) {
@@ -808,6 +1168,7 @@
           personnelIds,
           issueItemIds,
           recoverItemIds,
+          includeDischarged,
           entries: batch ? JSON.parse(JSON.stringify(batch.entries || {})) : {}
         };
 
